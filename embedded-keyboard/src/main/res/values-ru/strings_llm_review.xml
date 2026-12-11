@@ -1,0 +1,7 @@
+<resources>
+    <string name="keyboard_llm_review_heading">Проверь правку</string>
+    <string name="keyboard_llm_review_original">Исходный текст</string>
+    <string name="keyboard_llm_review_candidate">Вариант модели</string>
+    <string name="keyboard_llm_review_cancel">Оставить как есть</string>
+    <string name="keyboard_llm_review_apply">Применить</string>
+</resources>

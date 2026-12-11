@@ -1,0 +1,7 @@
+<resources>
+    <string name="keyboard_llm_review_heading">Review the change</string>
+    <string name="keyboard_llm_review_original">Original</string>
+    <string name="keyboard_llm_review_candidate">Suggestion</string>
+    <string name="keyboard_llm_review_cancel">Keep original</string>
+    <string name="keyboard_llm_review_apply">Apply</string>
+</resources>

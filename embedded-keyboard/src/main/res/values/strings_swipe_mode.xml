@@ -1,0 +1,6 @@
+<resources>
+    <string name="keyboard_command_swipe_mode">Swipe mode</string>
+    <string name="keyboard_swipe_mode_type">Swipe typing. Tap for word deletion</string>
+    <string name="keyboard_swipe_mode_delete">Swipe to delete a word. Tap for swipe typing</string>
+    <string name="keyboard_swipe_mode_off">Swipe mode is off. Tap for swipe typing</string>
+</resources>

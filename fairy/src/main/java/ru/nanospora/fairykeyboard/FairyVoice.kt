@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package ru.nanospora.fairykeyboard
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.inputmethodservice.InputMethodService
+import android.media.*
+import android.os.Handler
+import android.os.Looper
+import android.view.inputmethod.EditorInfo
+import ru.govorun.keyboard.*
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal class FairyVoice(private val service: InputMethodService, private val editor: KeyboardVoiceEditor,
+    private val render: (String, Boolean) -> Unit,
+    private val insert: (Long, String, DictationInsertionKind) -> Boolean) : EmbeddedVoice {
+    private val main = Handler(Looper.getMainLooper())
+    private val link = FairyModelLink(service)
+    private val notebook = LocalRecordingNote(service)
+    private var rememberThisRecording = false
+    private var canAttachNote = false
+    override val canRememberRecording get() = capturing && canAttachNote
+    override val rememberRecordingSelected get() = rememberThisRecording
+    override fun toggleRememberRecording(): Boolean {
+        if (!canRememberRecording) return false
+        rememberThisRecording = !rememberThisRecording
+        return true
+    }
+    private var generation = 0L
+    private var visible = false
+    private var capture: Capture? = null
+    private var localWarmup: java.util.concurrent.Future<*>? = null
+    private var localDecode: java.util.concurrent.Future<*>? = null
+    override var phase = VoicePhase.READY
+        private set
+    override val active get() = phase == VoicePhase.LISTENING || phase == VoicePhase.PROCESSING
+    override val capturing get() = phase == VoicePhase.LISTENING
+    private class Capture(val recorder: AudioRecord, val finish: AtomicBoolean = AtomicBoolean(false))
+    override fun setVisible(visible: Boolean) {
+        this.visible = visible
+        if (!visible) { retryNote = null; cancel() }
+    }
+    override fun updateVolumeAvailability(available: Boolean) {}
+    override fun prepare(editor: Long) {}
+    override fun discardPreparation() {}
+    override fun close() = cancel()
+    override fun cancel() {
+        generation++
+        rememberThisRecording = false
+        canAttachNote = false
+        stopRecorder()
+        link.cancel()
+        localWarmup?.cancel(false); localWarmup = null
+        localDecode?.cancel(false); localDecode = null
+        if (phase != VoicePhase.READY) state(VoicePhase.READY, "Готово")
+    }
+    private fun stopRecorder() {
+        val c = capture ?: return
+        capture = null
+        c.finish.set(true)
+        runCatching { c.recorder.stop() }
+    }
+    private fun state(value: VoicePhase, label: String) {
+        phase = value
+        render(label, value == VoicePhase.LISTENING)
+    }
+    @SuppressLint("MissingPermission")
+    override fun start(editor: Long, fixture: ByteArray?, trigger: DictationTrigger) {
+        if (!visible || active || (service.currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return
+        if (!SharedGiga.providerInstalled(service) && !FairyModelLink.available(service)) {
+            this.editor.showDictationNotice("Нужна GigaAM из Мешочка или совместимая Тень Евы"); return
+        }
+        if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            this.editor.showDictationNotice("Разреши микрофон в настройках Лапок Евы"); return
+        }
+        val size = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (size <= 0) { this.editor.showDictationNotice("Микрофон недоступен"); return }
+        val recorder = try {
+            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(4096, size * 2))
+        } catch (_: RuntimeException) { this.editor.showDictationNotice("Микрофон недоступен"); return }
+        try { recorder.startRecording() } catch (_: RuntimeException) {
+            recorder.release(); this.editor.showDictationNotice("Микрофон недоступен"); return
+        }
+        this.editor.beginDictationEditSession()
+        val idx = ++generation
+        val selectedModel = SharedGiga.selected(service)
+        val running = Capture(recorder)
+        capture = running
+        rememberThisRecording = false
+        canAttachNote = notebook.available()
+        state(VoicePhase.LISTENING, "Слушаю…")
+        localWarmup = SharedGiga.prepare(service, selectedModel)
+        Thread({
+            val audio = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            try {
+                while (!running.finish.get() && audio.size() < 1_920_000) {
+                    val count = recorder.read(buffer, 0, minOf(buffer.size, 1_920_000 - audio.size()))
+                    if (count <= 0) break
+                    audio.write(buffer, 0, count - count % 2)
+                }
+            } finally {
+                runCatching { recorder.stop() }
+                recorder.release()
+            }
+            main.post {
+                if (idx != generation || !visible) return@post
+                if (capture === running) capture = null
+                val pcm = audio.toByteArray()
+                val saveNote = rememberThisRecording
+                rememberThisRecording = false
+                canAttachNote = false
+                if (pcm.size < 3200 || !this.editor.isRecordingEditor(editor)) {
+                    state(VoicePhase.READY, "Запись слишком короткая"); return@post
+                }
+                state(VoicePhase.PROCESSING, "Распознаю…")
+                var resolved = false
+                val deadline = Runnable {
+                    if (!resolved && idx == generation && visible) {
+                        resolved = true
+                        localDecode?.cancel(false)
+                        if (this.editor.isRecordingEditor(editor)) fallback(editor, idx, pcm, saveNote)
+                        else state(VoicePhase.READY, "Готово")
+                    }
+                }
+                main.postDelayed(deadline, if (FairyModelLink.available(service)) 20_000 else 45_000)
+                localDecode = SharedGiga.recognize(service, selectedModel, pcm) { local ->
+                    main.removeCallbacks(deadline)
+                    if (!resolved && idx == generation && visible) {
+                        resolved = true
+                        if (!this.editor.isRecordingEditor(editor)) state(VoicePhase.READY, "Готово")
+                        else if (local == null) fallback(editor, idx, pcm, saveNote)
+                        else if (local.isBlank()) {
+                            state(VoicePhase.READY, "Речь не распознана")
+                            if (saveNote) saveRecording(idx, pcm, "")
+                        }
+                        else {
+                            val text = LapkiDictationSettings.transcript(service, local)
+                            if (text.isNotEmpty()) insert(editor, text, DictationInsertionKind.FINAL)
+                            state(VoicePhase.READY, "Готово")
+                            if (saveNote) saveRecording(idx, pcm, text)
+                        }
+                    }
+                }
+            }
+        }, "FairyMic").start()
+    }
+    private fun saveRecording(idx: Long, pcm: ByteArray, text: String) {
+        // Final dictation insertion clears the captured editor token. Notice only in the same still-visible field.
+        val connection = service.currentInputConnection
+        notebook.save(pcm, text) { success ->
+            if (idx == generation && visible && connection != null && service.currentInputConnection === connection)
+                editor.showDictationNotice(if (success) "Аудио сохранено в Памяти Евы" else "Не удалось сохранить аудио в Память Евы")
+        }
+    }
+    private fun fallback(editorId: Long, idx: Long, pcm: ByteArray, saveNote: Boolean) {
+        val request = link.start(FairyModelLink.AUDIO, null, null, pcm) { status, result ->
+            if (idx == generation && visible) {
+                if (!editor.isRecordingEditor(editorId)) {
+                    state(VoicePhase.READY, "Готово")
+                    return@start
+                }
+                val transcript = if (status == "ok") LapkiDictationSettings.transcript(service, result.orEmpty()) else ""
+                if (status == "ok" && transcript.isNotEmpty() && editor.isRecordingEditor(editorId)) {
+                    insert(editorId, transcript, DictationInsertionKind.FINAL)
+                    state(VoicePhase.READY, "Готово")
+                } else state(VoicePhase.READY, if (status == "unavailable") "Модель в Тени недоступна" else "Не удалось распознать")
+                if (saveNote) saveRecording(idx, pcm, transcript)
+            }
+        }
+        if (request == null) {
+            state(VoicePhase.READY, "Скачай модель речи в Мешочке или подключи Тень Евы")
+            if (saveNote) saveRecording(idx, pcm, "")
+        }
+    }
+    override fun stop(improve: Boolean) {
+        if (!capturing) return
+        stopRecorder()
+        state(VoicePhase.PROCESSING, "Распознаю…")
+    }
+    private var retryNote: Pair<String, String>? = null
+    override fun remember(text: String, completed: (Boolean) -> Unit): Boolean {
+        if (!visible || active || text.isBlank() || text.length > 4000) return false
+        val candidate = retryNote?.takeIf { it.first == text } ?:
+            (text to (System.currentTimeMillis().toString().padStart(13, '0') + "-" +
+                java.util.UUID.randomUUID().toString().replace("-", "")))
+        retryNote = candidate
+        return link.start(FairyModelLink.REMEMBER, text, candidate.second, null) { status, _ ->
+            if (status == "ok") retryNote = null
+            if (visible) completed(status == "ok")
+        } != null
+    }
+    override fun checkImprovement(style: String?, reply: (String?) -> Unit): (() -> Unit)? {
+        if (!visible || active) { reply("Смена стиля сейчас недоступна"); return null }
+        if (style == "CUSTOM") { reply(null); return null }
+        val unavailable = "Подключи совместимую Тень Евы для стилей и перевода"
+        val unchecked = "Не удалось проверить Qwen. Проверь модель в настройках Тени Евы"
+        if (!FairyModelLink.available(service)) { reply(unavailable); return null }
+        var ready = false
+        val stop = link.start(FairyModelLink.STATUS, null, null, null,
+            models = { _, textModelReady -> ready = textModelReady }) { status, _ ->
+            reply(when {
+                status != "ok" -> unchecked
+                ready -> null
+                else -> "Скачай и выбери Qwen в настройках Тени Евы"
+            })
+        }
+        if (stop == null) reply(unchecked)
+        return stop
+    }
+
+    override fun improve(text: String, editor: EditorInfo, style: String?,
+        completed: (TextImprovementResult) -> Boolean): (() -> Unit)? {
+        if (!visible || active || text.isBlank() || text.length > 540) return null
+        val option = if (style == null || style == KeyboardEditStyle.MINIMAL) "GRAMMAR" else style
+        if (option == "CUSTOM") {
+            val commands = LapkiDictationSettings.personalRules(service)
+            if (commands.isBlank()) return null
+            val epoch = generation
+            val commit = Runnable {
+                if (visible && !active && generation == epoch) {
+                    val result = PersonalDictationCommands.apply(text, commands)
+                    val status = if (result == text) TextImprovementStatus.UNCHANGED else TextImprovementStatus.OK
+                    completed(TextImprovementResult(status, result))
+                }
+            }
+            main.post(commit)
+            return { main.removeCallbacks(commit) }
+        }
+        val kind = if (option == "RU_TO_EN" || option == "EN_TO_RU") FairyModelLink.TRANSLATE else FairyModelLink.STYLE
+        return link.start(kind, text, option, null) { status, result ->
+            val code = when (status) {
+                "ok" -> TextImprovementStatus.OK
+                "unchanged" -> TextImprovementStatus.UNCHANGED
+                "unavailable" -> TextImprovementStatus.UNAVAILABLE
+                else -> TextImprovementStatus.FAILED
+            }
+            if (visible) completed(TextImprovementResult(code, result))
+        }
+    }
+}

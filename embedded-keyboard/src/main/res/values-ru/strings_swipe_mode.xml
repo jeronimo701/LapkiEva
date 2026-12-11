@@ -1,0 +1,6 @@
+<resources>
+    <string name="keyboard_command_swipe_mode">Режим свайпа</string>
+    <string name="keyboard_swipe_mode_type">Набор свайпом. Нажми для удаления слова</string>
+    <string name="keyboard_swipe_mode_delete">Удаление слова свайпом. Нажми для набора</string>
+    <string name="keyboard_swipe_mode_off">Свайп выключен. Нажми для набора</string>
+</resources>

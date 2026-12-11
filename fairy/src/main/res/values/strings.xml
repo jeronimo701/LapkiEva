@@ -1,0 +1,11 @@
+<resources><string name="fairy_name">Лапки Евы</string>
+<string name="embedded_keyboard_label">Лапки Евы</string><string name="keyboard_spell_checker_name">Лапки Евы</string>
+    <string name="fairy_ime_selected">Лапки Евы выбраны</string>
+    <string name="fairy_ime_enabled">Лапки Евы включены, но не выбраны</string>
+    <string name="fairy_ime_disabled">Лапки Евы пока не включены</string>
+    <string name="fairy_ime_instructions">Сначала включи «Лапки Евы» в списке клавиатур Android. Вернись сюда, нажми «Выбрать Лапки Евы» и попробуй набрать пару слов.</string>
+    <string name="fairy_ime_open_settings">1. Включить Лапки Евы в Android</string>
+    <string name="fairy_ime_pick">2. Выбрать Лапки Евы</string>
+    <string name="fairy_ime_try">Попробовать клавиатуру</string>
+    <string name="fairy_ime_open_manually">Открой настройки Android и найди «Клавиатура» или «Способ ввода».</string>
+</resources>

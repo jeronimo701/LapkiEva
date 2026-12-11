@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="ru.nanospora.evashadow2.permission.KEYBOARD_MODELS" />
+    <uses-permission android:name="ru.nanospora.evabag.permission.READ_MODELS" />
+    <uses-permission android:name="ru.nanospora.evashadow.notebook.permission.QUICK_NOTE" />
+    <queries>
+        <provider android:authorities="ru.nanospora.evashadow.notebook.quick-note" />
+        <provider android:authorities="ru.nanospora.evabag.models" />
+        <package android:name="ru.nanospora.evabag" />
+        <package android:name="ru.nanospora.evashadow2" />
+        <intent><action android:name="android.view.InputMethod" /></intent>
+    </queries>
+    <application android:name=".FairyApp" android:label="@string/fairy_name"
+        android:icon="@drawable/fairy_mark" android:allowBackup="false" android:theme="@style/Theme.Lapki.Settings">
+        <activity android:name=".FairySettings" android:process=":ime" android:exported="true" android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
