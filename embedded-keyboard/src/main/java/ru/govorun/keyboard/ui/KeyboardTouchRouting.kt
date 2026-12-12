@@ -328,7 +328,8 @@ internal fun KeyboardSurface.cancelTouch(keepTrail: Boolean=false, keepReleasedP
     if (deleteDrag.count != null || fairyLetterDelete) finishDelete(false)
     fairyLetterDelete = false
     if (movedSpace) finishCursor(true)
-    spaceCursor.repeatWith(null)
+    cursorEnabledForTouch = false
+    spaceCursor.reset(0L)
     handler.removeCallbacksAndMessages(null)
     trace.clear()
     if (keepTrail) handler.postDelayed(expireTrail, SwipeTrail.MAX_FADE_MILLIS)
