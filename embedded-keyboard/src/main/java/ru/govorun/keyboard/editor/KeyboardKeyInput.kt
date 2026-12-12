@@ -28,7 +28,9 @@ import ru.govorun.keyboard.ui.scheduleTypedRefresh
 
 internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmethod.InputConnection,
     shiftHeld: Boolean = false, letterHeaderChanged: Boolean = true,
-    fromLetterPunctuation: Boolean = false, onAccepted: () -> Unit = {}) {
+    fromLetterPunctuation: Boolean = false,
+    onSmartPunctuation: (String, PendingPunctuation?, Int?) -> Unit = { _, _, _ -> },
+    onAccepted: () -> Unit = {}) {
     header.resetTools()
     if (value == "Пробел" && !privateMode && !surface.rawKeyEditor && fairyReplaceShortcut(ic)) {
         onAccepted()
@@ -43,12 +45,23 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
     val submitAction = if (value == "↵") enterEditorAction() else null
     val wordFinished = value == "Пробел" || value == "↵" || value.length == 1 && value[0] in ".,!?;:…"
     val observation = if (wordFinished) observeTypedWord(ic, boundary, allowNumberedLabel = value == "Пробел" || value == "↵") else null
-    val punctuation = fromLetterPunctuation && PeriodPopupSpace.isSpacingSign(value)
-    val spacingEnabled = (punctuation || letter && smartPunctuation != null) && punctuationSpacingEnabled()
-    val smart = spacingEnabled && Appearance.prefs(this).getBoolean("fairy_smart_punctuation_space", false)
+    val isSpacingSign = PeriodPopupSpace.isSpacingSign(value)
+    val punctuation = fromLetterPunctuation && isSpacingSign
+    val symbolPunctuation = isSpacingSign && surface.isSymbolPage
+    val smartRelevant = punctuation || symbolPunctuation || (letter && smartPunctuation != null)
+    val smart = smartRelevant && Appearance.prefs(this).getBoolean("fairy_smart_punctuation_space", false) &&
+        punctuationSpacingEnabled(includeSymbolPage = symbolPunctuation, allowNoLearning = true)
+    val trackSmartSign = smart && (punctuation || symbolPunctuation)
+    // A no-learning text editor may still opt into punctuation spacing. Its token keeps
+    // only the sign and absolute caret, never the surrounding word.
+    val expectedSign = if (trackSmartSign) PendingPunctuation.expectInsert(ic, epoch, value, keepPrefix = !privateMode) else null
     val pendingSpace = smart && letter && smartPunctuation?.matches(ic, epoch) == true
-    if (value != "⇧" && value != TABLET_CAPS_LOCK) smartPunctuation = null
-    val suffix = if (spacingEnabled && !smart && punctuation) {
+    val keepsCursor = when (value) {
+        "⇧", TABLET_CAPS_LOCK, "АБВ", "?123", "=\\<", "!?#" -> true
+        else -> false
+    }
+    if (!keepsCursor) smartPunctuation = null
+    val suffix = if (!smart && punctuation && punctuationSpacingEnabled()) {
         val snapshot = ru.govorun.input.EditorCommands.surrounding(ic, 1, 1)
         val spaced = if (snapshot != null) {
             val left = minOf(snapshot.selectionStart, snapshot.selectionEnd)
@@ -200,7 +213,7 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
             if (!capsLock) shift = false
         }
     }
-    if (accepted && smart && punctuation) smartPunctuation = PendingPunctuation.capture(ic, epoch, value)
+    if (accepted && trackSmartSign) onSmartPunctuation(value, expectedSign, correction?.end)
     if (accepted && feedback != null) rememberWord(feedback.language, feedback.learnedText, feedback.baseline, explicit = true, safeContext = feedbackContext)
     if (accepted && observation != null && correction == null && feedback == null) rememberTypedWord(observation)
     if (accepted && submitAction != null && learningAllowed()) finishSentLearning(ic)

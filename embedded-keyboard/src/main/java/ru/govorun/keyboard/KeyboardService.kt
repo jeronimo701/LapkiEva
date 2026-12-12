@@ -433,7 +433,8 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         }
         if (a != c || b != d) {
             smartPunctuation?.let { pending ->
-                if (!pending.expects(c, d) && currentInputConnection?.let { pending.matches(it, epoch) } != true)
+                if (!pending.expects(c, d) && currentInputConnection?.let { pending.matches(it, epoch) } != true &&
+                    !pending.canBeLateSelection(a, b, c, d))
                     smartPunctuation = null
             }
         }

@@ -540,14 +540,14 @@ class FairySettings : ComponentActivity() {
     }
     SettingsSearchAnchor(anchor == "period") { SettingsSection(title = "Символы на точке") {
         SettingsSwitchRow(title = "Пробел после знаков",
-            summary = "На буквенной раскладке: после точки и запятой, знаков из удержания буквы и меню точки. Цифры, панель символов и диктовка не меняются.",
+            summary = "Без умного режима пробел появляется сразу после знака на буквенной раскладке. Диктовка не меняется.",
             checked = periodTrailingSpace, onCheckedChange = {
                 periodTrailingSpace = it
                 prefs.edit().putBoolean("fairy_period_trailing_space", it).apply()
             })
         if (periodTrailingSpace) {
             SettingsSwitchRow(title = "Умный пробел после знаков",
-                summary = "На буквенной раскладке: знаки подряд остаются слитно, пробел появляется только перед следующей буквой.",
+                summary = "Экспериментально. Знаки подряд остаются слитно, пробел появляется перед следующей буквой. Работает и со знаками на ?123.",
                 checked = smartSpace, onCheckedChange = {
                     smartSpace = it
                     prefs.edit().putBoolean("fairy_smart_punctuation_space", it).apply()

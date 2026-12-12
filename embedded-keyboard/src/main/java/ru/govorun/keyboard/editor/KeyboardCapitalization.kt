@@ -160,11 +160,23 @@ internal fun KeyboardService.key(value: String, fromLetterPunctuation: Boolean =
         val digitEnd = if (KeyboardTextContext.isSingleDigit(value) && learningAllowed())
             EditorOps.position(ic)?.takeIf { it.first == it.second }?.first?.plus(if (wordEdit.needsSeparator) 2 else 1) else null
         var accepted = false
+        val editEpoch = epoch
+        var smartCommit: Triple<String, PendingPunctuation?, Int?>? = null
         ru.govorun.input.EditorCommands.batch(ic) {
-            keyInBatch(value, ic, letterHeaderChanged = letterHeaderChanged, fromLetterPunctuation = fromLetterPunctuation) {
+            keyInBatch(value, ic, letterHeaderChanged = letterHeaderChanged,
+                fromLetterPunctuation = fromLetterPunctuation,
+                onSmartPunctuation = { sign, expected, correctionEnd ->
+                    smartCommit = Triple(sign, expected, correctionEnd)
+                }) {
                 accepted = true
                 // endBatchEdit can synchronously report the caret moved by this key.
                 noteManualEdit(value, ic)
+            }
+        }
+        // Some editors don't expose the committed sign until endBatchEdit returns.
+        if (currentInputConnection === ic && epoch == editEpoch) {
+            smartCommit?.let { (sign, expected, correctionEnd) ->
+                smartPunctuation = PendingPunctuation.afterEdit(ic, editEpoch, sign, expected, correctionEnd, keepPrefix = !privateMode)
             }
         }
         if (value == "⌫" && deletionCandidate != null) finishDeletionUndo()
