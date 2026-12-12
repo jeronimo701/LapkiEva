@@ -20,6 +20,7 @@ import ru.govorun.keyboard.TABLET_TAB
 import ru.govorun.keyboard.isKeyboardLookup
 import ru.govorun.keyboard.suggestions.*
 import ru.govorun.keyboard.ui.KeyboardPreferences
+import ru.govorun.keyboard.ui.SymbolDeck
 import ru.govorun.keyboard.ui.isTemplateAliasCharacter
 import ru.govorun.keyboard.ui.refreshBar
 import ru.govorun.keyboard.ui.resetTools
@@ -42,9 +43,12 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
     val submitAction = if (value == "↵") enterEditorAction() else null
     val wordFinished = value == "Пробел" || value == "↵" || value.length == 1 && value[0] in ".,!?;:…"
     val observation = if (wordFinished) observeTypedWord(ic, boundary, allowNumberedLabel = value == "Пробел" || value == "↵") else null
-    val suffix = if (fromLetterPunctuation && surface.letterPunctuationLayout && !privateMode && !password && !surface.rawKeyEditor && !voice.active &&
-        PeriodPopupSpace.isSpacingSign(value) && Appearance.prefs(this).getBoolean("fairy_period_trailing_space", false) &&
-        !isKeyboardLookup(currentInputEditorInfo) && !KeyboardTextContext.isAddressField(currentInputEditorInfo?.inputType ?: 0)) {
+    val punctuation = fromLetterPunctuation && PeriodPopupSpace.isSpacingSign(value)
+    val spacingEnabled = (punctuation || letter && smartPunctuation != null) && punctuationSpacingEnabled()
+    val smart = spacingEnabled && Appearance.prefs(this).getBoolean("fairy_smart_punctuation_space", false)
+    val pendingSpace = smart && letter && smartPunctuation?.matches(ic, epoch) == true
+    if (value != "⇧" && value != TABLET_CAPS_LOCK) smartPunctuation = null
+    val suffix = if (spacingEnabled && !smart && punctuation) {
         val snapshot = ru.govorun.input.EditorCommands.surrounding(ic, 1, 1)
         val spaced = if (snapshot != null) {
             val left = minOf(snapshot.selectionStart, snapshot.selectionEnd)
@@ -71,7 +75,7 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
         // Backspace only undoes this occurrence. Choosing a suggestion is a learning signal.
         historyLearning.cancel(if (surface.russian) "ru" else "en", restored.corrected)
     }
-    val rapidPrefix = if (letter && !wordEdit.needsSeparator && wordEdit.replacement == null)
+    val rapidPrefix = if (letter && !pendingSpace && !wordEdit.needsSeparator && wordEdit.replacement == null)
         backspace.rapidPrefix(ic, surface.typingTapTime) else null
     val beforeEdit = if (restoreCorrection) null else beforeHistoryEdit(ic, deletion = value == "⌫",
         letters = letter, beforeEdit = boundary.takeIf { correction == null }, rapidPrefix = rapidPrefix)
@@ -105,8 +109,11 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
             return
         }
         "?123" -> {
-            val preferNumbers = Appearance.prefs(this).getBoolean(KeyboardPreferences.SYMBOLS_PREFER_NUMBERS, false)
-            surface.page = if (surface.page == KeyboardPage.LETTERS && preferNumbers && !surface.splitLetterLayout) KeyboardPage.NUMBER_PAD
+            val prefs = Appearance.prefs(this)
+            val split = surface.splitLetterLayout
+            val preferNumbers = prefs.getBoolean(KeyboardPreferences.SYMBOLS_PREFER_NUMBERS, false)
+            val deck = SymbolDeck.read(prefs.getString(SymbolDeck.PREF, null), split)
+            surface.page = if (surface.page == KeyboardPage.LETTERS && preferNumbers && !split && deck.allowsNumberPad) KeyboardPage.NUMBER_PAD
                 else KeyboardPage.SYMBOLS
             resize()
             return
@@ -114,6 +121,9 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
         "=\\<" -> { surface.page = KeyboardPage.MORE_SYMBOLS; resize(); return }
         "!?#", "Цифры" -> {
             val preferNumbers = value == "Цифры"
+            val prefs = Appearance.prefs(this)
+            val deck = SymbolDeck.read(prefs.getString(SymbolDeck.PREF, null), surface.splitLetterLayout)
+            if (preferNumbers && !deck.allowsNumberPad) return
             Appearance.prefs(this).edit().putBoolean(KeyboardPreferences.SYMBOLS_PREFER_NUMBERS, preferNumbers).apply()
             surface.page = if (preferNumbers) KeyboardPage.NUMBER_PAD else KeyboardPage.SYMBOLS
             resize()
@@ -181,7 +191,8 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
             val userCase=shift||capsLock
             val typed = if (surface.upper && !surface.isSymbolPage) value.uppercase() else value
             clearSlate(keepReplacement=continuing, keepCandidates=pendingTypedSuggestions, redraw=false)
-            accepted=correction != null || backspace.type(ic, (if(separator) " " else "")+replacementPrefix+typed+suffix, !password && backspace.supportsWords(currentInputEditorInfo, false), surface.tapNeighbor, surface.tapOptions, surface.typingTapTime, inBatch = true, beforeEdit = beforeEdit, rapid = rapidPrefix != null)
+            accepted=correction != null || backspace.type(ic, (if(separator) " " else "")+replacementPrefix+typed+suffix, !password && backspace.supportsWords(currentInputEditorInfo, false), surface.tapNeighbor, surface.tapOptions, surface.typingTapTime, inBatch = true, beforeEdit = beforeEdit, rapid = rapidPrefix != null,
+                leadingSpace = pendingSpace && !separator && replacementPrefix.isEmpty())
             if (accepted && surface.isSymbolPage && !surface.emoji && !surface.numeric) surface.hasTypedSymbol = true
             if(continuing)wordEdit.replacement=if(accepted) replacement!!.copy(text=replacement.text+typed,
                 learnedText=replacement.learnedText+(if(userCase)typed else value),prefixInserted=true)
@@ -189,6 +200,7 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
             if (!capsLock) shift = false
         }
     }
+    if (accepted && smart && punctuation) smartPunctuation = PendingPunctuation.capture(ic, epoch, value)
     if (accepted && feedback != null) rememberWord(feedback.language, feedback.learnedText, feedback.baseline, explicit = true, safeContext = feedbackContext)
     if (accepted && observation != null && correction == null && feedback == null) rememberTypedWord(observation)
     if (accepted && submitAction != null && learningAllowed()) finishSentLearning(ic)

@@ -41,6 +41,16 @@ internal fun KeyboardService.copySelection() {
     }
 }
 
+internal fun KeyboardService.cutSelection() {
+    val connection = currentInputConnection ?: return
+    if (password || !canCopySelection() || !backspace.release(connection)) return
+    // Ask the editor to cut its selection; never read the selection or clipboard here.
+    if (connection.performContextMenuAction(android.R.id.cut)) {
+        resetTextImprovement()
+        afterToolEdit()
+    }
+}
+
 internal fun KeyboardService.canUseTextTools(): Boolean =
     visible && surfaceInitialized && !surface.numeric && !surface.emoji &&
         !privateMode && !voice.active && currentInputEditorInfo?.inputType?.and(InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT

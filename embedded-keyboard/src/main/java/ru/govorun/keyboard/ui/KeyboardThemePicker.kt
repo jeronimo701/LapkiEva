@@ -44,6 +44,7 @@ import com.product.ui.ProductModalSheet
 import com.product.ui.ProductTokens
 import com.product.ui.SettingsCells
 import com.product.ui.SettingsSliderRow
+import com.product.ui.SettingsLinkRow
 import com.product.ui.SettingsSwitchRow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -68,20 +69,18 @@ internal fun KeyboardThemePicker(
     currentTheme: String,
     contours: Boolean,
     keyDepth: Boolean,
-    haze: RecordingHaze,
+    haze: RecordingHazeOptions,
     birdOnLeft: Boolean,
     save: (SharedPreferences.Editor.() -> Unit) -> Unit,
 ) {
     var previewTheme by rememberSaveable { mutableStateOf<String?>(null) }
     var previewContours by rememberSaveable { mutableStateOf(contours) }
     var previewKeyDepth by rememberSaveable { mutableStateOf(keyDepth) }
-    var previewHaze by rememberSaveable { mutableStateOf(haze) }
     var showOtherColors by rememberSaveable { mutableStateOf(false) }
     val selectedTheme = currentTheme.ifEmpty { SYSTEM_COLOR }
     val open: (String) -> Unit = {
         previewContours = contours
         previewKeyDepth = keyDepth
-        previewHaze = haze
         previewTheme = it
     }
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -111,6 +110,7 @@ internal fun KeyboardThemePicker(
         ThemeHeading("Градиенты")
         ThemeTiles(gradientThemes, mode, selectedTheme, open)
     }
+    KeyboardAccentSettings(mode, selectedTheme, contours, keyDepth, save)
     previewTheme?.let { theme ->
         ProductModalSheet(onDismissRequest = { previewTheme = null }) {
             Column(
@@ -120,26 +120,19 @@ internal fun KeyboardThemePicker(
                 verticalArrangement = Arrangement.spacedBy(ProductTokens.Spacing.Lg),
             ) {
                 Text(keyboardThemeName(theme), style = MaterialTheme.typography.titleLarge)
-                KeyboardThemePreview(theme, mode, previewContours, previewKeyDepth, birdOnLeft, previewHaze)
-                SettingsCells(3) { row ->
+                KeyboardThemePreview(theme, mode, previewContours, previewKeyDepth, birdOnLeft, haze)
+                SettingsCells(2) { row ->
                     when (row) {
                         0 -> SettingsSwitchRow("Контуры клавиш", checked = previewContours,
                             onCheckedChange = { previewContours = it })
-                        1 -> SettingsSwitchRow(
+                        else -> SettingsSwitchRow(
                             title = "Объёмные клавиши",
                             summary = if (previewContours) "Лёгкая тень под клавишами." else "Доступно с контурами клавиш.",
                             checked = previewContours && previewKeyDepth,
                             enabled = previewContours,
                             onCheckedChange = { previewKeyDepth = it },
                         )
-                        else -> SettingsSliderRow(
-                            title = "Дымка при записи",
-                            valueText = previewHaze.label,
-                            value = previewHaze.ordinal.toFloat(),
-                            range = 0f..RecordingHaze.entries.lastIndex.toFloat(),
-                            steps = RecordingHaze.entries.size - 2,
-                            onValueChange = { previewHaze = RecordingHaze.entries[it.roundToInt()] },
-                        )
+
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
@@ -151,7 +144,6 @@ internal fun KeyboardThemePicker(
                                 putString("color", theme)
                                 putBoolean("borders", previewContours)
                                 putBoolean(KeyboardPreferences.KEY_DEPTH, previewKeyDepth)
-                                setRecordingHaze(previewHaze)
                             }
                             previewTheme = null
                         },
@@ -236,7 +228,7 @@ internal fun themeBrush(id: String, palette: Palette): Brush {
 
 @Composable
 private fun KeyboardThemePreview(
-    id: String, mode: String, contours: Boolean, keyDepth: Boolean, birdOnLeft: Boolean, haze: RecordingHaze,
+    id: String, mode: String, contours: Boolean, keyDepth: Boolean, birdOnLeft: Boolean, haze: RecordingHazeOptions,
 ) {
     val context = LocalContext.current
     val palette = Appearance.palette(context, mode, id)
@@ -261,7 +253,8 @@ private fun KeyboardThemePreview(
 }
 
 @Composable
-private fun ThemeRecordingPreview(id: String, palette: Palette, contours: Boolean, birdOnLeft: Boolean, haze: RecordingHaze) {
+private fun ThemeRecordingPreview(id: String, palette: Palette, contours: Boolean, birdOnLeft: Boolean, options: RecordingHazeOptions) {
+    val haze = options.effectiveIntensity
     val context = LocalContext.current
     val bird = remember(context) { (context.applicationContext as EmbeddedVoiceProvider).createBird(context) }
     val accent = palette.accent
@@ -271,7 +264,7 @@ private fun ThemeRecordingPreview(id: String, palette: Palette, contours: Boolea
     var replay by remember(id) { mutableIntStateOf(0) }
     val lightAlpha = remember(id, contours) { Animatable(1f) }
     var sampleSpeech by remember(id, contours) { mutableStateOf(false) }
-    LaunchedEffect(lightAlpha, haze, replay) {
+    LaunchedEffect(lightAlpha, options, replay) {
         lightAlpha.snapTo(1f)
         sampleSpeech = false
         delay(750)
@@ -302,7 +295,7 @@ private fun ThemeRecordingPreview(id: String, palette: Palette, contours: Boolea
                 val visible = lightAlpha.value > 0f
                 val phase = if (visible) VoicePhase.LISTENING else VoicePhase.READY
                 val backdrop = bar.setLight(visible && haze != RecordingHaze.OFF,
-                    KeyboardRecordingLight.Style(accent, surface, palette.text, palette.muted, haze))
+                    KeyboardRecordingLight.Style(options.color.resolve(accent), surface, palette.text, palette.muted, haze, options.brightness))
                 bar.setSpeechActive(sampleSpeech)
                 bar.render(phase)
                 bird.render(phase, palette.muted, backdrop, accent.takeIf { haze != RecordingHaze.OFF })
@@ -322,4 +315,47 @@ private fun ThemeRecordingPreview(id: String, palette: Palette, contours: Boolea
             AndroidView(factory = { bird.view }, modifier = Modifier.size(38.dp))
         }
     }
+}
+
+
+@Composable
+internal fun RecordingHazeSettings(
+    mode: String, theme: String, contours: Boolean, birdOnLeft: Boolean,
+    options: RecordingHazeOptions, save: (SharedPreferences.Editor.() -> Unit) -> Unit,
+) {
+    val palette = Appearance.palette(LocalContext.current, mode, theme)
+    var choosingColor by rememberSaveable { mutableStateOf(false) }
+    SettingsSwitchRow("Показывать дымку", summary = "Значок микрофона остаётся видимым и без дымки.",
+        checked = options.enabled, onCheckedChange = { save { putBoolean(KEY_HAZE_ENABLED, it) } })
+    ThemeRecordingPreview(theme, palette, contours, birdOnLeft, options)
+    if (options.enabled) {
+        SettingsLinkRow(title = "Цвет дымки", summary = options.color.title, onClick = { choosingColor = true })
+        SettingsSliderRow("Яркость дымки", "${options.brightness}%", options.brightness.toFloat(),
+            20f..100f, 7) { value -> save { putInt(KEY_HAZE_BRIGHTNESS, value.roundToInt()) } }
+        SettingsSwitchRow("Сильная дымка", summary = "Слабая меньше выделяет область записи.",
+            checked = options.intensity == RecordingHaze.MAXIMUM, onCheckedChange = {
+                save { setRecordingHaze(if (it) RecordingHaze.MAXIMUM else RecordingHaze.WEAK) }
+            })
+    }
+    if (choosingColor && options.enabled) AlertDialog(
+        onDismissRequest = { choosingColor = false },
+        title = { Text("Цвет дымки") },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                RecordingHazeColor.entries.forEach { color ->
+                    TextButton(onClick = {
+                        save { putString(KEY_HAZE_COLOR, color.name) }
+                        choosingColor = false
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(19.dp).clip(CircleShape).background(Color(color.resolve(palette.accent))))
+                            Text(color.title + if (color == options.color) " ✓" else "")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { choosingColor = false }) { Text("Закрыть") } },
+    )
 }

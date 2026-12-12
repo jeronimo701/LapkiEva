@@ -83,24 +83,34 @@ internal class LowerToolsRow(private val ime: KeyboardService) : ViewGroup(ime) 
         // from bottom padding. Keep the dock's geometry fixed through expansion/collapse.
         val height = reservedHeight
         val available = (width - paddingLeft - paddingRight).coerceAtLeast(0)
-        val g = LowerToolsGeometry(available, dp(48), tools.size, alignment.ordinal)
-        val childWidth = MeasureSpec.makeMeasureSpec(g.cellWidth, MeasureSpec.EXACTLY)
+        val g = geometry(available)
         val childHeight = MeasureSpec.makeMeasureSpec(minOf(height, dp(44)), MeasureSpec.EXACTLY)
-        disclosure.measure(childWidth, childHeight)
-        for (tool in tools) tool.measure(childWidth, childHeight)
+        disclosure.measure(MeasureSpec.makeMeasureSpec(g.cellWidth, MeasureSpec.EXACTLY), childHeight)
+        for ((i, tool) in tools.withIndex()) {
+            tool.measure(MeasureSpec.makeMeasureSpec(g.toolWidth(i), MeasureSpec.EXACTLY), childHeight)
+        }
         setMeasuredDimension(width, height)
+    }
+
+    private fun geometry(available: Int) = LowerToolsGeometry(available, dp(48),
+        slots.map { it.layoutUnits }.toIntArray(), alignment.ordinal)
+
+    /** Extend into the gap left by compressed keys without changing the reserved window height. */
+    fun centerInInset(lastKeyBottom: Int) {
+        val insetTop = lastKeyBottom.coerceIn(0, top)
+        if (insetTop != top) layout(left, insetTop, right, bottom)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val available = (right - left - paddingLeft - paddingRight).coerceAtLeast(0)
-        val g = LowerToolsGeometry(available, dp(48), tools.size, alignment.ordinal)
-        fun place(button: View, slot: Int) {
-            val x = paddingLeft + g.left(slot)
+        val g = geometry(available)
+        fun place(button: View, offset: Int) {
+            val x = paddingLeft + offset
             val y = ((bottom - top - button.measuredHeight) / 2).coerceAtLeast(0)
             button.layout(x, y, x + button.measuredWidth, y + button.measuredHeight)
         }
-        place(disclosure, g.disclosureSlot)
-        for ((i, tool) in tools.withIndex()) place(tool, g.toolSlot(i))
+        place(disclosure, g.disclosureLeft())
+        for ((i, tool) in tools.withIndex()) place(tool, g.toolLeft(i))
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -132,14 +142,14 @@ internal class LowerToolsRow(private val ime: KeyboardService) : ViewGroup(ime) 
             for (slot in slots) add(slot)
         }
         if (colorChanged) {
-            style(disclosure, p, true)
-            for (tool in tools) style(tool, p, false)
+            style(disclosure, p)
+            for ((i, tool) in tools.withIndex()) if (slots[i].action != LowerAction.SPACER) style(tool, p)
         }
         if (alignment != nextAlignment) {
             alignment = nextAlignment
             requestLayout()
         }
-        val show = slots.isNotEmpty() && ime.lowerToolsAllowed()
+        val show = slots.any { it.action != LowerAction.SPACER } && ime.lowerToolsAllowed()
         if (!show) expanded = false
         val visibilityNow = if (show) View.VISIBLE else View.GONE
         if (visibility != visibilityNow || lastReserve != reservedHeight) {
@@ -165,7 +175,8 @@ internal class LowerToolsRow(private val ime: KeyboardService) : ViewGroup(ime) 
     }
 
     private fun revealTools(animate: Boolean) {
-        for (tool in tools) {
+        for ((i, tool) in tools.withIndex()) {
+            if (slots[i].action == LowerAction.SPACER) continue
             tool.animate().cancel()
             tool.isClickable = expanded
             tool.isFocusable = expanded
@@ -216,6 +227,7 @@ internal class LowerToolsRow(private val ime: KeyboardService) : ViewGroup(ime) 
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
             LowerAction.ALL -> icon(R.drawable.ic_keyboard_select_all, slot.description)
+            LowerAction.CUT -> icon(R.drawable.ic_keyboard_cut, slot.description)
             LowerAction.COPY -> icon(R.drawable.ic_keyboard_copy, slot.description)
             LowerAction.PASTE -> icon(R.drawable.ic_keyboard_clipboard, slot.description)
             // Rotations are in the vectors, not the View, keeping hit boxes fixed.
@@ -223,8 +235,12 @@ internal class LowerToolsRow(private val ime: KeyboardService) : ViewGroup(ime) 
             LowerAction.UP -> icon(R.drawable.ic_lower_tools_up, slot.description)
             LowerAction.DOWN -> icon(R.drawable.ic_lower_tools_down, slot.description)
             LowerAction.RIGHT -> icon(R.drawable.ic_arrow_forward, slot.description)
+            LowerAction.SPACER -> View(ime).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                visibility = View.INVISIBLE
+            }
         }
-        view.setOnClickListener {
+        if (slot.action != LowerAction.SPACER) view.setOnClickListener {
             if (!expanded || visibility != View.VISIBLE || !ime.lowerToolsAllowed()) return@setOnClickListener
             when (slot.action) {
                 LowerAction.LEFT -> cursor(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -232,31 +248,29 @@ internal class LowerToolsRow(private val ime: KeyboardService) : ViewGroup(ime) 
                 LowerAction.DOWN -> cursor(KeyEvent.KEYCODE_DPAD_DOWN)
                 LowerAction.RIGHT -> cursor(KeyEvent.KEYCODE_DPAD_RIGHT)
                 LowerAction.ALL -> ime.selectAll()
+                LowerAction.CUT -> ime.cutSelection()
                 LowerAction.COPY -> ime.copySelection()
                 LowerAction.PASTE -> paste()
                 LowerAction.TEXT -> ime.pasteClipboard(slot.text)
+                LowerAction.SPACER -> Unit
             }
         }
-        palette?.let { style(view, it, false) }
+        if (slot.action != LowerAction.SPACER) palette?.let { style(view, it) }
         tools += view
         addView(view, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }
 
-    private fun style(view: View, p: Palette, toggle: Boolean) {
+    private fun style(view: View, p: Palette) {
         when (view) {
             is TextView -> view.setTextColor(p.text)
             is ImageView -> view.imageTintList = ColorStateList.valueOf(p.text)
-        }
-        val content = GradientDrawable().apply {
-            setColor(ColorUtils.setAlphaComponent(p.text, if (toggle) 24 else 12))
-            cornerRadius = dp(12).toFloat()
         }
         val mask = GradientDrawable().apply {
             setColor(android.graphics.Color.WHITE)
             cornerRadius = dp(12).toFloat()
         }
         view.background = android.graphics.drawable.InsetDrawable(
-            RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(p.text, 38)), content, mask),
+            RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(p.text, 38)), null, mask),
             dp(3), dp(3), dp(3), dp(3),
         )
     }

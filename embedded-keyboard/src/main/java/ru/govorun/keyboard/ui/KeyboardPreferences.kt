@@ -130,10 +130,11 @@ internal object KeyboardPreferences {
         prefs.getBoolean(profile.key(KeyboardScreenProfile.Preference.LAYOUT), false)
 
     fun resetAppearance(editor: SharedPreferences.Editor) {
-        listOf("mode", "color", "borders", KEY_DEPTH, KEY_RECORDING_EFFECT,
+        listOf("mode", "color", "borders", KEY_DEPTH, KEY_RECORDING_EFFECT, KEY_HAZE_ENABLED, KEY_HAZE_COLOR, KEY_HAZE_BRIGHTNESS,
             HEIGHT, PORTRAIT_HEIGHT, LANDSCAPE_HEIGHT, FONT, LAST_MANUAL_FONT, KeyboardTypography.WEIGHT,
         ).forEach(editor::remove)
         (bottomPositionKeys + BOTTOM_COMPRESSION).forEach(editor::remove)
+        KeyboardAccentKeys.preferenceKeys.forEach(editor::remove)
         for (profile in KeyboardScreenProfile.values()) {
             for (field in KeyboardScreenProfile.Preference.values()) editor.remove(profile.key(field))
         }

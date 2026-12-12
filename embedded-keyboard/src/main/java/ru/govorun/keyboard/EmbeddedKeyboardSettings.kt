@@ -38,7 +38,9 @@ import com.product.ui.ProductTokens
 import com.product.ui.SettingsDestination
 import com.product.ui.SettingsDestinationList
 import com.product.ui.SettingsLinkRow
+import com.product.ui.SettingsInfoRow
 import com.product.ui.SettingsSection
+import com.product.ui.SettingsSearchAnchor
 import com.product.ui.SettingsSliderRow
 import com.product.ui.SettingsSwitchRow
 import com.product.ui.productSettingsPadding
@@ -54,7 +56,7 @@ class SetupActivity : ComponentActivity() {
         KEYS("Клавиши и эмодзи", PhosphorIcons.Regular.Keyboard),
         INPUT("Набор текста", PhosphorIcons.Regular.TextAa, "Автоисправление, подсказки и улучшение текста"),
         GESTURES("Жесты", PhosphorIcons.Regular.HandSwipeLeft, "Набор свайпом, курсор и голосовая панель"),
-        TOOLBAR("Панель клавиатуры", PhosphorIcons.Regular.SquaresFour, "Инструменты, поиск, плавающий режим"),
+        TOOLBAR("Панели и кнопки", PhosphorIcons.Regular.SquaresFour, "Верхняя и нижняя панели, буфер, плавающий режим"),
         PERSONAL("Персонализация", PhosphorIcons.Regular.BookOpenText, "Личные подсказки клавиатуры и автозаполнение"),
         BLOCKED_WORDS("Скрытые подсказки", PhosphorIcons.Regular.BookOpenText),
     }
@@ -67,7 +69,7 @@ class SetupActivity : ComponentActivity() {
         val doubleSpacePeriod: Boolean, val longPressDigits: Boolean, val symbolHints: Boolean,
         val keyPressPreview: Boolean, val sound: Boolean,
         val suggestions: Boolean, val typedSuggestions: Boolean, val autoCorrect: Boolean,
-        val profanity: Boolean, val haze: RecordingHaze,
+        val profanity: Boolean, val haze: RecordingHazeOptions,
         val panelGestures: Boolean, val floatingLandscape: Boolean, val emojiKey: Boolean, val inlineAutofill: Boolean,
         val swapCommaAndUtility: Boolean,
         val hideLetterComma: Boolean, val hideLetterLanguage: Boolean,
@@ -142,7 +144,7 @@ class SetupActivity : ComponentActivity() {
         prefs.getBoolean(KeyboardPreferences.SUGGESTIONS, true), prefs.getBoolean(KeyboardPreferences.TYPED_SUGGESTIONS, true),
         prefs.getBoolean(KEY_AUTO_CORRECT, true),
         prefs.getBoolean(KeyboardPreferences.PROFANITY, true),
-        prefs.recordingHaze(),
+        prefs.recordingHazeOptions(),
         prefs.keyboardPanelGesturesEnabled(),
         prefs.getBoolean(FLOATING_LANDSCAPE_DOCK, true),
         prefs.getBoolean(EMOJI_KEY_IN_LETTERS, false), prefs.getBoolean(INLINE_AUTOFILL, false),
@@ -234,6 +236,7 @@ class SetupActivity : ComponentActivity() {
     private fun toolbar(values: Options, onEditShortcut: (KeyboardStyleShortcut) -> Unit) {
         var floatingExpanded by rememberSaveable { mutableStateOf(false) }
         KeyboardToolbarSettings(prefs, provider, onEditShortcut)
+        lowerToolbar()
         group("Голосовая панель") {
             SettingsSwitchRow(title = stringResource(R.string.keyboard_compact_in_landscape),
                 summary = stringResource(R.string.keyboard_compact_in_landscape_summary),
@@ -261,6 +264,57 @@ class SetupActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun lowerToolbar() {
+        var choosingLowerTools by rememberSaveable { mutableStateOf(false) }
+        var lowerTools by remember { mutableStateOf(LowerTools.read(this)) }
+        var lowerToolsVersion by remember { mutableIntStateOf(0) }
+        var choosingLowerAlignment by rememberSaveable { mutableStateOf(false) }
+        var lowerAlignment by remember { mutableStateOf(LowerToolsAlignment.read(this)) }
+        group("Нижняя панель") {
+            row("Нижняя панель", lowerTools.title) { choosingLowerTools = true }
+            if (choosingLowerTools) AlertDialog(
+                onDismissRequest = { choosingLowerTools = false },
+                title = { Text("Нижняя панель") },
+                text = {
+                    Column {
+                        Text("Стрелки, буфер обмена или свои кнопки под клавишами. Маленькая стрелка раскрывает панель.")
+                        for (preset in LowerTools.entries) TextButton(onClick = {
+                            save { putString(LowerTools.PREF, preset.name) }
+                            lowerTools = preset
+                            choosingLowerTools = false
+                        }) { Text(if (preset == lowerTools) "✓ " + preset.title else preset.title) }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { choosingLowerTools = false }) { Text("Закрыть") } },
+            )
+            divider()
+            val slots = remember(lowerTools, lowerToolsVersion) {
+                LowerToolsLayout.read(lowerTools, prefs.getString(LowerToolsLayout.key(lowerTools), null))
+            }
+            LowerToolsEditor(lowerTools, slots) { next ->
+                save { putString(LowerToolsLayout.key(lowerTools), LowerToolsLayout.write(next)) }
+                lowerToolsVersion++
+            }
+            if (lowerTools != LowerTools.OFF) {
+                divider()
+                row("Положение нижней панели", lowerAlignment.title) { choosingLowerAlignment = true }
+                if (choosingLowerAlignment) AlertDialog(
+                    onDismissRequest = { choosingLowerAlignment = false },
+                    title = { Text("Положение нижней панели") },
+                    text = { Column {
+                        for (alignment in LowerToolsAlignment.entries) TextButton(onClick = {
+                            save { putString(LowerToolsAlignment.PREF, alignment.name) }
+                            lowerAlignment = alignment
+                            choosingLowerAlignment = false
+                        }) { Text((if (alignment == lowerAlignment) "✓ " else "") + alignment.title) }
+                    } },
+                    confirmButton = { TextButton(onClick = { choosingLowerAlignment = false }) { Text("Закрыть") } },
+                )
+            }
+        }
+    }
+
+    @Composable
     private fun emojiSettings() {
         row("Эмодзи клавиатуры", "Категории и свои наборы") {
             startActivity(Intent(this@SetupActivity, KeyboardEmojiSettingsActivity::class.java))
@@ -269,11 +323,6 @@ class SetupActivity : ComponentActivity() {
 
     @Composable
     private fun input(values: Options, section: Section, openGestures: () -> Unit, open: (Section) -> Unit) {
-        var choosingLowerTools by rememberSaveable { mutableStateOf(false) }
-        var lowerTools by remember { mutableStateOf(LowerTools.read(this)) }
-        var lowerToolsVersion by remember { mutableIntStateOf(0) }
-        var choosingLowerAlignment by rememberSaveable { mutableStateOf(false) }
-        var lowerAlignment by remember { mutableStateOf(LowerToolsAlignment.read(this)) }
         var choosingProfile by rememberSaveable { mutableStateOf(false) }
         var chosenProfileName by rememberSaveable { mutableStateOf<String?>(null) }
         var profileRevision by remember { mutableIntStateOf(0) }
@@ -285,8 +334,8 @@ class SetupActivity : ComponentActivity() {
             val currentProfile = KeyboardPreferences.profile(LocalConfiguration.current)
             val profile = KeyboardScreenProfile.values().firstOrNull { it.name == chosenProfileName } ?: currentProfile
             fun profileLabel(item: KeyboardScreenProfile): String = when (item) {
-                KeyboardScreenProfile.EXTERNAL_PORTRAIT -> "Узкий экран · вертикально"
-                KeyboardScreenProfile.EXTERNAL_LANDSCAPE -> "Узкий экран · горизонтально"
+                KeyboardScreenProfile.EXTERNAL_PORTRAIT -> "Обычный экран · вертикально"
+                KeyboardScreenProfile.EXTERNAL_LANDSCAPE -> "Обычный экран · горизонтально"
                 KeyboardScreenProfile.WIDE_PORTRAIT -> "Широкий экран · вертикально"
                 KeyboardScreenProfile.WIDE_LANDSCAPE -> "Широкий экран · горизонтально"
             }
@@ -299,13 +348,14 @@ class SetupActivity : ComponentActivity() {
             val profileWidth = remember(profile, profileRevision) { KeyboardPreferences.profileWidth(prefs, profile) }
             val profileManual = remember(profile, profileRevision) { KeyboardPreferences.profileManualBottom(prefs, profile) }
             val profileCompression = remember(profile, profileRevision) { KeyboardPreferences.profileCompression(prefs, profile) }
-            group("Профили экрана") {
-                row("Настраиваемый экран", profileLabel(profile)) { choosingProfile = true }
+            group("Профиль экрана") {
+                row("Какой экран настроить", profileLabel(profile)) { choosingProfile = true }
+                SettingsInfoRow(title = "Как различаются экраны", summary = "Обычный — внешний экран складного телефона или экран обычного телефона. Широкий — раскрытый телефон или планшет.")
                 if (choosingProfile) AlertDialog(
                     onDismissRequest = { choosingProfile = false },
-                    title = { Text("Настраиваемый экран") },
+                    title = { Text("Какой экран настроить") },
                     text = { Column {
-                        Text("Лапки подхватывают подходящий профиль при повороте или раскрытии телефона.")
+                        Text("Здесь выбираешь, для какого экрана менять настройки. На Honor Magic V2 обычный экран — внешний, широкий — внутренний. Вертикально — держишь телефон прямо, горизонтально — боком. Лапки сами переключают сохранённый профиль при смене размера или повороте.")
                         for (item in KeyboardScreenProfile.values()) TextButton(onClick = {
                             chosenProfileName = item.name; choosingProfile = false
                         }) { Text((if (item == profile) "✓ " else "") + profileLabel(item)) }
@@ -322,11 +372,7 @@ class SetupActivity : ComponentActivity() {
                 SettingsSliderRow("Ширина клавиатуры", "$profileWidth%", widths.indexOf(profileWidth).toFloat(),
                     0f..widths.lastIndex.toFloat(), widths.size - 2,
                 ) { index -> saveProfile { putInt(profile.key(KeyboardScreenProfile.Preference.WIDTH), widths[index.roundToInt()]) } }
-            }
-            group("Оформление") {
-                row("Тема", keyboardThemeName(values.color)) { open(Section.THEME) }
-            }
-            group("Размеры и шрифт") {
+                divider()
                 var heightExpanded by rememberSaveable { mutableStateOf(false) }
                 val landscape = profile == KeyboardScreenProfile.EXTERNAL_LANDSCAPE || profile == KeyboardScreenProfile.WIDE_LANDSCAPE
                 val currentHeight = profileHeight
@@ -342,6 +388,24 @@ class SetupActivity : ComponentActivity() {
                     }
                 }
                 divider()
+                toggle("Системные отступы", values.automaticBottom) { save { putBoolean(KeyboardPreferences.AUTO_BOTTOM, it) } }
+                if (!values.automaticBottom) {
+                    divider()
+                    val steps = KeyboardPreferences.manualBottomSteps
+                    SettingsSliderRow("Отступ снизу", "$profileManual dp", steps.indexOf(profileManual).toFloat(),
+                        0f..steps.lastIndex.toFloat(), steps.size - 2,
+                    ) { index -> saveProfile { putInt(profile.key(KeyboardScreenProfile.Preference.MANUAL_BOTTOM), steps[index.roundToInt()]) } }
+                }
+                divider()
+                val compress = KeyboardPreferences.bottomCompressionSteps
+                SettingsSliderRow("Сжать снизу", "$profileCompression%", compress.indexOf(profileCompression).toFloat(),
+                    0f..compress.lastIndex.toFloat(), compress.size - 2,
+                ) { index -> saveProfile { putInt(profile.key(KeyboardScreenProfile.Preference.BOTTOM_COMPRESSION), compress[index.roundToInt()]) } }
+            }
+            group("Оформление") {
+                row("Тема", keyboardThemeName(values.color)) { open(Section.THEME) }
+            }
+            group("Шрифт клавиш") {
                 val fonts = KeyboardPreferences.fontChoices
                 val manualFont = values.font.takeIf { it > 0 }?.coerceIn(KeyboardPreferences.fontPercentages)
                 val systemPercent = (LocalConfiguration.current.fontScale * 100f).roundToInt()
@@ -366,61 +430,9 @@ class SetupActivity : ComponentActivity() {
                 divider()
                 row("Толщина шрифта", KeyboardTypography.weightLabel(values.weight)) { choosingWeight = true }
             }
-            group("Положение клавиатуры") {
-                toggle("Системные отступы", values.automaticBottom) { save { putBoolean(KeyboardPreferences.AUTO_BOTTOM, it) } }
-                if (!values.automaticBottom) {
-                    divider()
-                    val steps = KeyboardPreferences.manualBottomSteps
-                    SettingsSliderRow("Отступ снизу", "$profileManual dp", steps.indexOf(profileManual).toFloat(),
-                        0f..steps.lastIndex.toFloat(), steps.size - 2,
-                    ) { index -> saveProfile { putInt(profile.key(KeyboardScreenProfile.Preference.MANUAL_BOTTOM), steps[index.roundToInt()]) } }
-                }
-                divider()
-                row("Нижняя панель", lowerTools.title) { choosingLowerTools = true }
-                if (choosingLowerTools) AlertDialog(
-                    onDismissRequest = { choosingLowerTools = false },
-                    title = { Text("Нижняя панель") },
-                    text = {
-                        Column {
-                            Text("Стрелки, буфер обмена или свои кнопки под клавишами. Маленькая стрелка раскрывает панель.")
-                            for (preset in LowerTools.entries) TextButton(onClick = {
-                                save { putString(LowerTools.PREF, preset.name) }
-                                lowerTools = preset
-                                choosingLowerTools = false
-                            }) { Text(if (preset == lowerTools) "✓ " + preset.title else preset.title) }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { choosingLowerTools = false }) { Text("Закрыть") } },
-                )
-                divider()
-                val slots = remember(lowerTools, lowerToolsVersion) {
-                    LowerToolsLayout.read(lowerTools, prefs.getString(LowerToolsLayout.key(lowerTools), null))
-                }
-                LowerToolsEditor(lowerTools, slots) { next ->
-                    save { putString(LowerToolsLayout.key(lowerTools), LowerToolsLayout.write(next)) }
-                    lowerToolsVersion++
-                }
-                if (lowerTools != LowerTools.OFF) {
-                    divider()
-                    row("Положение нижней панели", lowerAlignment.title) { choosingLowerAlignment = true }
-                    if (choosingLowerAlignment) AlertDialog(
-                        onDismissRequest = { choosingLowerAlignment = false },
-                        title = { Text("Положение нижней панели") },
-                        text = { Column {
-                            for (alignment in LowerToolsAlignment.entries) TextButton(onClick = {
-                                save { putString(LowerToolsAlignment.PREF, alignment.name) }
-                                lowerAlignment = alignment
-                                choosingLowerAlignment = false
-                            }) { Text((if (alignment == lowerAlignment) "✓ " else "") + alignment.title) }
-                        } },
-                        confirmButton = { TextButton(onClick = { choosingLowerAlignment = false }) { Text("Закрыть") } },
-                    )
-                    divider()
-                }
-                val compress = KeyboardPreferences.bottomCompressionSteps
-                SettingsSliderRow("Сжать снизу", "$profileCompression%", compress.indexOf(profileCompression).toFloat(),
-                    0f..compress.lastIndex.toFloat(), compress.size - 2,
-                ) { index -> saveProfile { putInt(profile.key(KeyboardScreenProfile.Preference.BOTTOM_COMPRESSION), compress[index.roundToInt()]) } }
+            group("Дымка при записи") {
+                RecordingHazeSettings(values.mode, values.color, values.borders,
+                    provider.keyboardControlsOnLeft, values.haze, ::save)
             }
             KeyboardAppearanceReset { saveProfile { KeyboardPreferences.resetAppearance(this) } }
         }
@@ -429,6 +441,8 @@ class SetupActivity : ComponentActivity() {
                 KeyboardUtilityKeySettings(values.emojiKey, values.swapCommaAndUtility, values.hideLetterComma, values.hideLetterLanguage, ::save)
                 divider()
                 KeyboardDigitSettings(values.numbers, values.longPressDigits, ::save)
+                divider()
+                SymbolDeckSettings(prefs, ::save)
                 divider()
                 toggle("Подсказки спецсимволов", values.symbolHints,
                     summary = "Подписи на буквенной клавиатуре и обеих страницах цифр и знаков") {
@@ -483,6 +497,10 @@ class SetupActivity : ComponentActivity() {
                     save { putBoolean(KeyboardPreferences.CURSOR, it) }
                 }
                 divider()
+                if (values.spaceGestures) {
+                    CursorZoneSettings()
+                    divider()
+                }
                 toggle("Удаление слов жестом влево", values.gestureDelete, "Проведите влево от клавиши удаления.") {
                     save { putBoolean(KeyboardPreferences.GESTURE_DELETE, it) }
                 }
@@ -574,7 +592,9 @@ class SetupActivity : ComponentActivity() {
             }) { Text("Очистить") } }, dismissButton = { TextButton(onClick = { clearing = false }) { Text("Отмена") } })
     }
     @Composable
-    private fun group(title: String, content: @Composable () -> Unit) = SettingsSection(title, content)
+    private fun group(title: String, content: @Composable () -> Unit) {
+        SettingsSearchAnchor(intent.getStringExtra(EXTRA_SETTINGS_ANCHOR) == title) { SettingsSection(title, content) }
+    }
 
     @Composable
     private fun divider() = ProductDivider()
@@ -603,8 +623,10 @@ class SetupActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_SETTINGS_SECTION = "ru.govorun.keyboard.SETTINGS_SECTION"
         val rootSections = listOf(Section.APPEARANCE, Section.KEYS, Section.INPUT, Section.GESTURES, Section.TOOLBAR, Section.SOUND)
-        fun sectionIntent(context: android.content.Context, section: Section) =
+        const val EXTRA_SETTINGS_ANCHOR = "ru.govorun.keyboard.SETTINGS_ANCHOR"
+        fun sectionIntent(context: android.content.Context, section: Section, anchor: String = "") =
             Intent(context, SetupActivity::class.java).putExtra(EXTRA_SETTINGS_SECTION, section.name)
+                .putExtra(EXTRA_SETTINGS_ANCHOR, anchor)
         internal const val OPEN_SETTINGS = "ru.govorun.keyboard.action.OPEN_SETTINGS"
         internal const val EXTRA_TOOLBAR = "keyboard_toolbar"
         internal const val EXTRA_PROOFREADING = "keyboard_proofreading"

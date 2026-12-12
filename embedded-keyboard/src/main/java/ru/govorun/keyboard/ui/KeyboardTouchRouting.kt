@@ -172,7 +172,7 @@ private fun KeyboardSurface.handleStroke(e: MotionEvent): Boolean {
             edgeStart = acceptsWordSwipes && !maySwipeFromPeriod(down) &&
                 ((e.y < letterTop && down?.let(::isLetter) != true) || e.y >= letterBottom)
             beginBottomGesture(e)
-            if (spaceLanguageSwipeForTouch && spaceCursor.holdDelayMs > 0L) {
+            if (cursorEnabledForTouch && spaceCursor.holdDelayMs > 0L) {
                 handler.postAtTime(spaceCursorHold, e.eventTime + spaceCursor.holdDelayMs)
             }
             trace.add(normalized(e.x, e.y, e.eventTime))
@@ -212,9 +212,11 @@ private fun KeyboardSurface.handleStroke(e: MotionEvent): Boolean {
             }
             if (!swiping && !held && down?.value == "Пробел" && !numeric && page != KeyboardPage.NUMBER_PAD) {
                 val showingCursorFeedback = cursorFeedback
+                val previousCursorZone = spaceCursor.zone
+                val hadCursorSample = spaceCursor.zoneSampled
                 moveOnSpace(e)
                 if (cursorFeedback || movedSpace) {
-                    if (showingCursorFeedback != cursorFeedback) invalidate()
+                    if (showingCursorFeedback != cursorFeedback || previousCursorZone != spaceCursor.zone || hadCursorSample != spaceCursor.zoneSampled) invalidate()
                     return true
                 }
             }
@@ -326,6 +328,7 @@ internal fun KeyboardSurface.cancelTouch(keepTrail: Boolean=false, keepReleasedP
     if (deleteDrag.count != null || fairyLetterDelete) finishDelete(false)
     fairyLetterDelete = false
     if (movedSpace) finishCursor(true)
+    spaceCursor.repeatWith(null)
     handler.removeCallbacksAndMessages(null)
     trace.clear()
     if (keepTrail) handler.postDelayed(expireTrail, SwipeTrail.MAX_FADE_MILLIS)

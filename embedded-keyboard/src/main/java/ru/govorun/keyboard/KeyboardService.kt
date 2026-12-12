@@ -41,7 +41,6 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     lateinit var surface: KeyboardSurface; internal set
     internal lateinit var root: LinearLayout
     internal var lowerTools: LowerToolsRow? = null
-    internal lateinit var rememberRecordingButton: android.widget.TextView
     lateinit var header: KeyboardHeader; internal set
     internal lateinit var voice: Dictation
     internal var status = "Готово"
@@ -71,6 +70,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     internal var pendingTypedSuggestions = false
     internal data class SpaceTap(val end: Int, val time: Long)
     internal var spaceTap: SpaceTap? = null
+    internal var smartPunctuation: PendingPunctuation? = null
     internal val gestures = EditorGestures()
     internal val suggestionFilter by lazy { KeyboardProfanityFilter(assets) }
     private val systemDictionaryState = lazy {
@@ -95,7 +95,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     private val preferenceListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs,key ->
         if (key == HardwareKeyboardMode.PREF || key == null) main.post { onHardwareKeyboardModeChanged() }
         if (key == COMPACT_IN_LANDSCAPE || key == FLOATING_LANDSCAPE_DOCK || key == FLOATING_AUTO_COLLAPSE) main.post { refreshKeyboardSettings() }
-        if (key == KEY_RECORDING_EFFECT) main.post { refreshBar() }
+        if (isRecordingHazePreference(key) || KeyboardDictationActions.owns(key)) main.post { refreshBar() }
         if (key == KeyboardPreferences.SYSTEM_USER_DICTIONARY || key == null) main.post { refreshSystemDictionary() }
         if (key == INLINE_AUTOFILL && !prefs.getBoolean(INLINE_AUTOFILL, false)) clearInlineAutofill()
         if(key in listOf("mode","color","numbers","borders",KeyboardPreferences.HEIGHT,
@@ -104,7 +104,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
                 KeyboardPreferences.HIDE_LETTER_COMMA,KeyboardPreferences.HIDE_LETTER_LANGUAGE,KeyboardPreferences.BOTTOM_COMPRESSION,FLOATING_LANDSCAPE_DOCK)) {
             main.removeCallbacks(reloadAppearance);main.post(reloadAppearance)
         }
-        if (KeyboardScreenProfile.ownsKey(key)) {
+        if (KeyboardScreenProfile.ownsKey(key) || key == SymbolDeck.PREF) {
             main.removeCallbacks(reloadAppearance); main.post(reloadAppearance)
         }
         if (key in KeyboardPreferences.bottomPositionKeys && ::root.isInitialized) {
@@ -112,6 +112,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             main.post { refreshBar() }
         }
         if (LowerToolsLayout.isPreference(key) || key == null) main.post { refreshBar() }
+        if (key in KeyboardAccentKeys.preferenceKeys) main.post { if (::surface.isInitialized) surface.invalidate() }
         if (key in listOf(KeyboardPreferences.SYMBOL_HINTS,
                 KeyboardPreferences.LONG_PRESS_DIGITS, KeyboardPreferences.SYMBOL_HOLD_MS, KeyboardPreferences.KEY_DEPTH,
                 KeyboardPreferences.CURSOR)) {
@@ -392,7 +393,13 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
 
     override fun isRecordingEditor(editor: Long) = editor == epoch && !password && dictationTarget?.field?.let(::ownsEditor) == true
 
+    internal var dictationEditSession = 0L
+        private set
+
+    internal fun invalidatePendingDictationAction() { dictationEditSession++ }
+
     override fun beginDictationEditSession() {
+        invalidatePendingDictationAction()
         dictationEditor.beginDictation()
         resetTextImprovement()
         dictationTarget = captureEditor()?.let { DictationTarget(it, editorSelection(it.connection)) }
@@ -423,6 +430,12 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         if (a != c || b != d) {
             val selectionChanged = observeSelectionForTextEdit(c, d)
             if (gestures.activeDeleteRepeat == null && (selectionChanged || (::header.isInitialized && header.showsCompactTextEdit))) refreshBar()
+        }
+        if (a != c || b != d) {
+            smartPunctuation?.let { pending ->
+                if (!pending.expects(c, d) && currentInputConnection?.let { pending.matches(it, epoch) } != true)
+                    smartPunctuation = null
+            }
         }
         discardDictationRestoreIfMoved(c, d)
         if ((a != c || b != d) && textImprovement.isInitialized()) textImprovement.value.selectionChanged(c, d)

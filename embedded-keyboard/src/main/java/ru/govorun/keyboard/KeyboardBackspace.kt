@@ -188,10 +188,10 @@ internal class BackspaceEditing {
 
     fun type(connection: InputConnection, text: String, enabled: Boolean, neighbor: Char? = null,
         options: List<TypedLexicon.TapOption> = emptyList(), tapTime: Long? = null, inBatch: Boolean = false,
-        beforeEdit: SurroundingText? = null, rapid: Boolean = false): Boolean {
-        val appended = if (rapid && enabled && inBatch && beforeEdit == null)
+        beforeEdit: SurroundingText? = null, rapid: Boolean = false, leadingSpace: Boolean = false): Boolean {
+        val appended = if (rapid && !leadingSpace && enabled && inBatch && beforeEdit == null)
             composing.appendRapidLetterInBatch(connection, text) else null
-        val accepted = appended ?: if (inBatch) composing.typeInBatch(connection, text, enabled, beforeEdit) else composing.type(connection, text, enabled)
+        val accepted = appended ?: if (inBatch) composing.typeInBatch(connection, text, enabled, beforeEdit, leadingSpace) else composing.type(connection, text, enabled)
         if (accepted && enabled && text.singleOrNull()?.isLetter() == true && typed.length < 64) {
             // Require consecutive real key-down intervals within this word. An edit or pause ends the run.
             rapidRun = if (typed.isEmpty()) tapTime != null else rapidRun &&

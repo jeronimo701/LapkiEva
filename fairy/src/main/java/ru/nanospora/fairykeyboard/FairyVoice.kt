@@ -17,7 +17,10 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     private val render: (String, Boolean) -> Unit,
     private val insert: (Long, String, DictationInsertionKind) -> Boolean) : EmbeddedVoice {
     private val main = Handler(Looper.getMainLooper())
+    private val recordingAudioFocus = RecordingAudioFocus(service, main)
     private val link = FairyModelLink(service)
+    private val directText = SharedTextEdits(service)
+    private var cancelDirectText: (() -> Unit)? = null
     private val notebook = LocalRecordingNote(service)
     private var rememberThisRecording = false
     private var canAttachNote = false
@@ -51,12 +54,14 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         rememberThisRecording = false
         canAttachNote = false
         stopRecorder()
+        cancelDirectText?.invoke(); cancelDirectText = null
         link.cancel()
         localWarmup?.cancel(false); localWarmup = null
         localDecode?.cancel(false); localDecode = null
         if (phase != VoicePhase.READY) state(VoicePhase.READY, "Готово")
     }
     private fun stopRecorder() {
+        recordingAudioFocus.release()
         val c = capture ?: return
         capture = null
         c.finish.set(true)
@@ -69,8 +74,8 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     @SuppressLint("MissingPermission")
     override fun start(editor: Long, fixture: ByteArray?, trigger: DictationTrigger) {
         if (!visible || active || (service.currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return
-        if (!SharedGiga.providerInstalled(service) && !FairyModelLink.available(service)) {
-            this.editor.showDictationNotice("Нужна GigaAM из Мешочка или совместимая Тень Евы"); return
+        if (!SharedGiga.hasLocalSpeech(service) && !SharedGiga.providerInstalled(service) && !FairyModelLink.available(service)) {
+            this.editor.showDictationNotice("Скачай модель речи в «Лапки → Модели и диктовка»"); return
         }
         if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             this.editor.showDictationNotice("Разреши микрофон в настройках Лапок Евы"); return
@@ -92,6 +97,7 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         rememberThisRecording = false
         canAttachNote = notebook.available()
         state(VoicePhase.LISTENING, "Слушаю…")
+        if (LapkiDictationSettings.pauseMusic(service)) recordingAudioFocus.acquire()
         localWarmup = SharedGiga.prepare(service, selectedModel)
         Thread({
             val audio = ByteArrayOutputStream()
@@ -102,13 +108,18 @@ internal class FairyVoice(private val service: InputMethodService, private val e
                     if (count <= 0) break
                     audio.write(buffer, 0, count - count % 2)
                 }
+            } catch (_: RuntimeException) {
+                // A recorder route can disappear during capture. Still retire this capture below.
             } finally {
                 runCatching { recorder.stop() }
                 recorder.release()
             }
             main.post {
                 if (idx != generation || !visible) return@post
-                if (capture === running) capture = null
+                if (capture === running) {
+                    capture = null
+                    recordingAudioFocus.release()
+                }
                 val pcm = audio.toByteArray()
                 val saveNote = rememberThisRecording
                 rememberThisRecording = false
@@ -157,6 +168,11 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         }
     }
     private fun fallback(editorId: Long, idx: Long, pcm: ByteArray, saveNote: Boolean) {
+        if (SharedGiga.useLocalSpeech(service) && SharedGiga.hasLocalSpeech(service)) {
+            state(VoicePhase.READY, "Не удалось распознать речь локальной моделью")
+            if (saveNote) saveRecording(idx, pcm, "")
+            return
+        }
         val request = link.start(FairyModelLink.AUDIO, null, null, pcm) { status, result ->
             if (idx == generation && visible) {
                 if (!editor.isRecordingEditor(editorId)) {
@@ -196,7 +212,19 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     override fun checkImprovement(style: String?, reply: (String?) -> Unit): (() -> Unit)? {
         if (!visible || active) { reply("Смена стиля сейчас недоступна"); return null }
         if (style == "CUSTOM") { reply(null); return null }
-        val unavailable = "Подключи совместимую Тень Евы для стилей и перевода"
+        if (!SharedTextEdits.supported()) return checkFairyModel(reply)
+        val epoch = generation
+        var fallback: (() -> Unit)? = null
+        val direct = directText.check { ready ->
+            if (visible && !active && generation == epoch) {
+                if (ready) reply(null) else fallback = checkFairyModel(reply)
+            }
+        }
+        return { direct(); fallback?.invoke() }
+    }
+
+    private fun checkFairyModel(reply: (String?) -> Unit): (() -> Unit)? {
+        val unavailable = "Для стилей и перевода скачай Qwen3.5 2B в Мешочке или подключи Тень Евы с Qwen."
         val unchecked = "Не удалось проверить Qwen. Проверь модель в настройках Тени Евы"
         if (!FairyModelLink.available(service)) { reply(unavailable); return null }
         var ready = false
@@ -230,6 +258,29 @@ internal class FairyVoice(private val service: InputMethodService, private val e
             main.post(commit)
             return { main.removeCallbacks(commit) }
         }
+        val epoch = generation
+        val connection = service.currentInputConnection
+        fun eligible() = visible && !active && generation == epoch &&
+            connection != null && service.currentInputConnection === connection
+        val guarded: (TextImprovementResult) -> Boolean = { result -> eligible() && completed(result) }
+        if (!SharedTextEdits.supported()) return improveViaFairy(text, option, guarded)
+        var fallback: (() -> Unit)? = null
+        val direct = directText.run(text, option) { result ->
+            if (eligible()) {
+                if (result != null) guarded(result)
+                else {
+                    fallback = improveViaFairy(text, option, guarded)
+                    if (fallback == null) guarded(TextImprovementResult(TextImprovementStatus.UNAVAILABLE))
+                }
+            }
+        }
+        val cancel = { direct(); fallback?.invoke(); Unit }
+        cancelDirectText = cancel
+        return cancel
+    }
+
+    private fun improveViaFairy(text: String, option: String,
+        completed: (TextImprovementResult) -> Boolean): (() -> Unit)? {
         val kind = if (option == "RU_TO_EN" || option == "EN_TO_RU") FairyModelLink.TRANSLATE else FairyModelLink.STYLE
         return link.start(kind, text, option, null) { status, result ->
             val code = when (status) {

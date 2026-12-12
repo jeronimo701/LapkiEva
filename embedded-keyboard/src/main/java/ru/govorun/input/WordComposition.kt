@@ -147,8 +147,14 @@ class WordComposition {
     }
 
     internal fun typeInBatch(connection: InputConnection, text: String, enabled: Boolean,
-        beforeEdit: SurroundingText? = null): Boolean {
+        beforeEdit: SurroundingText? = null, leadingSpace: Boolean = false): Boolean {
         offered = null
+        if (leadingSpace) {
+            if (!finish(connection)) return false
+            val accepted = connection.commitText(" $text", 1)
+            if (accepted && enabled) reopenInBatch(connection, fresh = true)
+            return accepted
+        }
         val letters = text.isNotEmpty() && text.codePoints().allMatch(Character::isLetter)
         val current = owner
         // Letters are inserted at the editor's actual caret. Correction validates the live word separately.

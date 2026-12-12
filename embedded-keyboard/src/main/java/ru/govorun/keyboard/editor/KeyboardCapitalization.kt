@@ -96,6 +96,14 @@ private fun KeyboardService.automaticCaseAtCaret(): Boolean {
     if (modes == 0) return false
     val connection = currentInputConnection ?: return false
     if (!backspace.confirmedFreshPrefix(connection).isNullOrEmpty()) return false
+    if (hasSmartPunctuation(connection)) {
+        // Evaluate capitals with the blank that will be inserted along with the next letter.
+        val before = connection.getTextBeforeCursor(128, 0)
+        if (!before.isNullOrEmpty()) {
+            val afterSpace = before.toString() + " "
+            return android.text.TextUtils.getCapsMode(afterSpace, afterSpace.length, modes) != 0
+        }
+    }
     return connection.getCursorCapsMode(modes) != 0
 }
 

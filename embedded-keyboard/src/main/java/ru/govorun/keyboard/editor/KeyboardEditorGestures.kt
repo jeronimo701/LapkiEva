@@ -58,6 +58,16 @@ internal fun KeyboardService.moveCursor(steps: Int) {
     revision++; spaceTap = null; clearSlate()
 }
 
+internal fun KeyboardService.moveZonedCursor(steps: Int, selecting: Boolean) {
+    if (voice.active || password) return
+    val ic = currentInputConnection ?: return
+    val starting = !gestures.movingCursor
+    if (starting && !backspace.release(ic)) return
+    if (!gestures.moveZonedCursor(epoch, ic, steps, selecting) || !starting) return
+    editing.clearTypingOffer()
+    revision++; spaceTap = null; clearSlate()
+}
+
 internal fun KeyboardService.finishCursor(cancel: Boolean): Boolean {
     val moved = gestures.movingCursor
     val accepted = gestures.finishCursor(epoch, currentInputConnection, cancel)

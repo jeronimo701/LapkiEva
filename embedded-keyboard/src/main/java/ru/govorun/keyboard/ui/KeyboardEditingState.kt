@@ -32,6 +32,7 @@ private fun KeyboardService.dictatedEditCaret() = if (textImprovement.isInitiali
     textImprovement.value.insertionCaret(keyboardEditMinimumForRoute()) else null
 
 internal fun KeyboardService.startManualEdit() {
+    invalidatePendingDictationAction()
     if (!textImprovement.isInitialized()) return
     textImprovement.value.clearInsertion()
     if (textImprovement.value.state == KeyboardEditState.READY) return
@@ -103,18 +104,6 @@ internal fun KeyboardService.refreshBar() {
     }
     val p = Appearance.palette(this)
     lowerTools?.refresh(p)
-    val drawRemember = visible && !toolOpen && !surface.emoji && !surface.numeric && !privateMode && !password && voice.canRememberRecording
-    rememberRecordingButton.visibility = if (drawRemember) android.view.View.VISIBLE else android.view.View.GONE
-    if (drawRemember) {
-        val selected = voice.rememberRecordingSelected
-        rememberRecordingButton.text = if (selected) "✓ Запомнить" else "Запомнить"
-        rememberRecordingButton.contentDescription = if (selected)
-            "Сохранение записи в Память Евы включено. Нажми, чтобы отменить."
-            else "Запомнить эту аудиозапись в Памяти Евы"
-        rememberRecordingButton.isSelected = selected
-        rememberRecordingButton.setTextColor(p.text)
-        rememberRecordingButton.setBackgroundColor(p.background)
-    }
     val redrawKeys = renderedPalette != p
     renderedPalette = p
     keyboardWindowBackground(root, p, surface.compact, floating)

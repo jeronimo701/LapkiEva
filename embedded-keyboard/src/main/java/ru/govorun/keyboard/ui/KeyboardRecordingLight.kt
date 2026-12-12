@@ -37,8 +37,46 @@ internal fun SharedPreferences.recordingHaze(): RecordingHaze {
     return RecordingHaze.entries.firstOrNull { it.key == key } ?: RecordingHaze.MAXIMUM
 }
 
+internal const val KEY_HAZE_ENABLED = "recording_haze_enabled"
+internal const val KEY_HAZE_COLOR = "recording_haze_color"
+internal const val KEY_HAZE_BRIGHTNESS = "recording_haze_brightness"
+
+internal enum class RecordingHazeColor(val title: String, val argb: Int?) {
+    THEME("Цвет темы", null),
+    VIOLET("Фиолетовая", 0xffac81ff.toInt()),
+    BLUE("Голубая", 0xff62b9ff.toInt()),
+    MINT("Мятная", 0xff46d7ad.toInt()),
+    AMBER("Янтарная", 0xfff6b253.toInt()),
+    ROSE("Розовая", 0xfff184ac.toInt());
+
+    fun resolve(themeAccent: Int) = argb ?: themeAccent
+}
+
+internal data class RecordingHazeOptions(
+    val enabled: Boolean,
+    val intensity: RecordingHaze,
+    val color: RecordingHazeColor,
+    val brightness: Int,
+) {
+    val effectiveIntensity get() = if (enabled) intensity else RecordingHaze.OFF
+}
+
+internal fun SharedPreferences.recordingHazeOptions(): RecordingHazeOptions {
+    val legacy = recordingHaze()
+    val tint = getString(KEY_HAZE_COLOR, null)
+    return RecordingHazeOptions(
+        enabled = getBoolean(KEY_HAZE_ENABLED, legacy != RecordingHaze.OFF),
+        intensity = legacy.takeUnless { it == RecordingHaze.OFF } ?: RecordingHaze.MAXIMUM,
+        color = RecordingHazeColor.entries.firstOrNull { it.name == tint } ?: RecordingHazeColor.THEME,
+        brightness = getInt(KEY_HAZE_BRIGHTNESS, 100).coerceIn(20, 100),
+    )
+}
+
 internal fun SharedPreferences.Editor.setRecordingHaze(level: RecordingHaze) =
     putString(KEY_RECORDING_EFFECT, level.key)
+
+internal fun isRecordingHazePreference(key: String?) =
+    key == KEY_RECORDING_EFFECT || key == KEY_HAZE_ENABLED || key == KEY_HAZE_COLOR || key == KEY_HAZE_BRIGHTNESS
 
 /** Separate the toolbar from the key area with a tone from the keyboard palette. */
 internal fun keyboardToolbarTint(palette: Palette, contours: Boolean): Int =
@@ -70,7 +108,7 @@ internal class KeyboardRecordingLight(private val invalidate: () -> Unit) {
     private var speechFrom = 0f
     private var speechAt = 0L
 
-    data class Style(val color: Int, val surface: Int, val foreground: Int, val birdInk: Int, val haze: RecordingHaze)
+    data class Style(val color: Int, val surface: Int, val foreground: Int, val birdInk: Int, val haze: RecordingHaze, val brightnessPercent: Int = 100)
 
     fun render(visible: Boolean, next: Style, now: Long, listening: Boolean = visible): Int {
         val styleChanged = style != next
@@ -104,7 +142,8 @@ internal class KeyboardRecordingLight(private val invalidate: () -> Unit) {
             }
             // Both brightness levels use the same theme-specific contrast limit.
             val baseline = if (light) .10f else .33f
-            maximumAlpha = (safeAlpha * (baseline + (1f - baseline) * next.haze.strength)).roundToInt()
+            maximumAlpha = (safeAlpha * (baseline + (1f - baseline) * next.haze.strength) *
+                (next.brightnessPercent.coerceIn(20, 100) / 100f)).roundToInt()
         }
         if (visible && Build.VERSION.SDK_INT >= 33) {
             val cached = haze

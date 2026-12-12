@@ -37,9 +37,15 @@ internal fun KeyboardHeader.layoutHeaderChildren(changed: Boolean, l: Int, t: In
         place(bird.view, birdX(widthUnits), (height - bird.view.measuredHeight) / (2f * u))
         place(microphone, birdX(widthUnits))
         place(recordingBar, 0f, 0f)
-        place(cancelButton, compactEdge + birdSlot)
+        val actionStart = compactEdge + birdSlot
+        val recordingNote = recordingNoteButton.visibility == VISIBLE
+        place(cancelButton, actionStart + if (recordingNote && !birdOnLeft) birdSlot else 0f)
+        if (recordingNote) place(recordingNoteButton, actionStart + if (birdOnLeft) birdSlot else 0f)
         place(collapseButton, compactEdge)
-        place(compactEdit.view, compactEdge + birdSlot)
+        val actions = postDictationActions
+        (if (birdOnLeft) actions.asReversed() else actions).forEachIndexed { index, action ->
+            place(action, actionStart + index * birdSlot)
+        }
         place(dictationButton, middle)
         place(restoreButton, compactEdge + birdSlot)
         recordingBar.setOrigin(bird.view.left + bird.view.width / 2f, cancelButton.left + cancelButton.width / 2f,
@@ -68,6 +74,7 @@ private fun KeyboardHeader.layoutCompactControls(top: Int, row: Int, vertical: B
     place(deleteButton, 3)
     place(collapseButton, 0)
     place(cancelButton, 1)
+    if (recordingNoteButton.visibility == VISIBLE) place(recordingNoteButton, 0)
     place(bird.view, birdIndex)
     place(microphone, birdIndex)
     val progressSize = (24 * u).roundToInt()
@@ -86,7 +93,7 @@ private fun KeyboardHeader.layoutCompactControls(top: Int, row: Int, vertical: B
 
 /** The microphone doubles as the existing drag handle. Other controls keep the pointer stream. */
 internal fun KeyboardHeader.isFloatingControlAt(x: Float, y: Float): Boolean =
-    listOf(collapseButton, deleteButton, editorActionButton, compactEditButton, restoreButton, cancelButton).any {
+    listOf(collapseButton, deleteButton, editorActionButton, compactEditButton, restoreButton, cancelButton, recordingNoteButton).any {
         it.visibility == VISIBLE && x >= it.x && x < it.x + it.width && y >= it.y && y < it.y + it.height
     }
 
@@ -98,6 +105,7 @@ internal fun KeyboardHeader.acceptsSwipeOrigin(x: Float, y: Float): Boolean =
         !(aliasSuggestion.visibility == VISIBLE && x >= aliasSuggestion.left && x < aliasSuggestion.right) &&
         !(quickPasteButton.visibility == VISIBLE && x >= quickPasteButton.left && x < quickPasteButton.right) &&
         !(restoreButton.visibility == VISIBLE && x >= restoreButton.left && x < restoreButton.right) &&
+        !postDictationActions.any { x >= it.left && x < it.right && y >= it.top && y < it.bottom } &&
         !(x >= microphone.left && x < microphone.right && y >= microphone.top && y < microphone.bottom)
 
 internal fun KeyboardHeader.overInlineAutofill(x: Float, y: Float) = inlineAutofill.visibility == VISIBLE &&
@@ -117,7 +125,9 @@ internal fun KeyboardHeader.renderPanel(p: Palette,words: List<String>,status: S
     val previousBirdSide = birdOnLeft
     voiceStatus = voiceAccessibilityStatus(this.phase, phase, status, voiceStatus)
     this.phase=phase;compactMode=compact;recovering=recovery
-    val haze = prefs.recordingHaze()
+    val hazeOptions = prefs.recordingHazeOptions()
+    val haze = hazeOptions.effectiveIntensity
+    val glowColor = hazeOptions.color.resolve(p.accent)
     val showWave = haze != RecordingHaze.OFF && (canConfirm() || !compactMode && phase == VoicePhase.PROCESSING)
     val dock = p.copy(accent = panelColor, onAccent = p.text)
     val dockGradientEnd = gradientEnd?.let { ColorUtils.compositeColors(toolbarTint, it) }
@@ -139,6 +149,8 @@ internal fun KeyboardHeader.renderPanel(p: Palette,words: List<String>,status: S
     KeyboardIcons.tintHeaderButton(collapseButton, compactInk)
     KeyboardIcons.tintHeaderButton(cancelButton, compactInk)
     KeyboardIcons.tintHeaderButton(editorActionButton, compactInk)
+    tintDictationAction(translatedButton, p)
+    tintDictationAction(dictatedNoteButton, p)
     inlineAutofill.tintDismissButton(p)
     val action = compactEditorAction(ime?.currentInputEditorInfo, insertingCompactLineBreak)
     if (editorAction != action) {
@@ -164,7 +176,7 @@ internal fun KeyboardHeader.renderPanel(p: Palette,words: List<String>,status: S
     }
     val surface = keyboardRecordingSurface(p.background, gradientEnd, captionInk, toolbarTint)
     val birdSurface = recordingBar.setLight(showWave,
-        KeyboardRecordingLight.Style(p.accent, surface, captionInk, compactInk, haze),
+        KeyboardRecordingLight.Style(glowColor, surface, captionInk, compactInk, haze, hazeOptions.brightness),
         listening = phase == VoicePhase.LISTENING)
     bird.render(phase, compactInk, birdSurface, p.accent.takeIf { haze != RecordingHaze.OFF },
         automatic = !blocked && tools.displayedDictationStyling() == true)

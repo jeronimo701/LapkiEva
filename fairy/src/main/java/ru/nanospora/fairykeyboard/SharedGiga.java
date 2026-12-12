@@ -70,18 +70,34 @@ final class SharedGiga {
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static OfflineRecognizer model;
  private static Speech loadedSpeech;
+ private static boolean loadedLocal;
  private static ScheduledFuture<?> idle;
  private static final long IDLE_SECONDS=90;
 
+ static boolean hasLocalSpeech(Context c) {
+  for (var model : Speech.values()) if (LapkiLocalSpeechStore.ready(c,model)) return true;
+  return false;
+ }
+ static boolean useLocalSpeech(Context c) {
+  return c.getSharedPreferences(PREF,0).getBoolean("use_local",false) || !providerInstalled(c);
+ }
+ static void useLocalSpeech(Context c,boolean local) {
+  c.getSharedPreferences(PREF,0).edit().putBoolean("use_local",local).apply();
+ }
+ static List<Speech> localReady(Context c) {
+  var result=new ArrayList<Speech>();
+  for (var model : Speech.values()) if (LapkiLocalSpeechStore.ready(c,model)) result.add(model);
+  return result;
+ }
  static boolean providerInstalled(Context c){return c.getPackageManager().resolveContentProvider(AUTHORITY,0)!=null;}
  static Future<?> prepare(Context c,String preferred) {
-  if (!providerInstalled(c)) return null;
+  if(!providerInstalled(c)&&!hasLocalSpeech(c))return null;
   Context app=c.getApplicationContext();
   return WORK.submit(()->{try{open(app,preferred);}catch(IOException|RuntimeException|LinkageError ignored){}finally{expire();}});
  }
  // null indicates unavailable, an empty result is valid silence and does not invoke the fallback.
  static Future<?> recognize(Context c,String preferred,byte[] pcm,Consumer<String> result){
-  if(!providerInstalled(c)){MAIN.post(()->result.accept(null));return null;}
+  if(!providerInstalled(c)&&!hasLocalSpeech(c)){MAIN.post(()->result.accept(null));return null;}
   Context app=c.getApplicationContext();
   return WORK.submit(()->{
    String text=null;
@@ -104,18 +120,27 @@ final class SharedGiga {
  }
  private static void open(Context c,String preferred)throws IOException{
   // Recording snapshots the preference; only use the cache if this selection resolves to it.
-  var speech=choose(ready(c),preferred);
+  final boolean preferLocal=useLocalSpeech(c);
+  final var shared=preferLocal?List.<Speech>of():ready(c);
+  final boolean local=preferLocal||shared.isEmpty();
+  var candidates=local?localReady(c):shared;
+  var speech=choose(candidates,preferred);
   if(speech==null){close();throw new FileNotFoundException("No compatible model installed");}
-  if(model!=null&&loadedSpeech==speech)return;
+  if(model!=null&&loadedSpeech==speech&&loadedLocal==local)return;
   close();
   var staged=new ArrayList<ParcelFileDescriptor>();
   try{
-   long needed=32_000_000L;
-   for(long n:speech.lengths)needed+=n;
-   if(c.getCacheDir().getUsableSpace()<needed)throw new IOException("Not enough space for temporary ASR initialization");
-   for(int i=0;i<speech.names.length;i++)staged.add(stage(c,speech.uri(i),speech.lengths[i]));
    var paths=new ArrayList<String>();
-   for(var fd:staged)paths.add("/proc/self/fd/"+fd.getFd());
+   if(local){
+    File folder=LapkiLocalSpeechStore.dir(c,speech);
+    for(String name:speech.names)paths.add(new File(folder,name).getAbsolutePath());
+   }else{
+    long needed=32_000_000L;
+    for(long n:speech.lengths)needed+=n;
+    if(c.getCacheDir().getUsableSpace()<needed)throw new IOException("Not enough space for temporary ASR initialization");
+    for(int i=0;i<speech.names.length;i++)staged.add(stage(c,speech.uri(i),speech.lengths[i]));
+    for(var fd:staged)paths.add("/proc/self/fd/"+fd.getFd());
+   }
    var m=new OfflineModelConfig();
    switch(speech){
     case GIGA4:
@@ -134,6 +159,7 @@ final class SharedGiga {
    config.setFeatConfig(new FeatureConfig(16000,speech.features,0f));config.setDecodingMethod("greedy_search");
    model=new OfflineRecognizer(null,config);
    loadedSpeech=speech;
+   loadedLocal=local;
   } finally {for(var fd:staged)try{fd.close();}catch(IOException ignored){}}
  }
  // sherpa's Android API opens paths again. Android denies reopening another app's

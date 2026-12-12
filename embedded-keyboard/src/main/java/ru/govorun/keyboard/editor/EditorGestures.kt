@@ -28,7 +28,8 @@ internal class WordDeleteDrag {
 /** Selections and repeat actions belong to the field in which the gesture began. */
 internal class EditorGestures {
     private data class CursorDrag(val editor: Long, val connection: InputConnection,
-                                  val original: Pair<Int, Int>, var selected: Pair<Int, Int>)
+                                  val original: Pair<Int, Int>, var selected: Pair<Int, Int>,
+                                  var focus: Int = selected.second, var selectionAnchor: Int? = null)
     private data class DeletePreview(
         val editor: Long,
         val connection: InputConnection,
@@ -51,6 +52,18 @@ internal class EditorGestures {
         if (active != null && (active.connection !== ic || active.editor != epoch)) return false
         val move = EditorOps.move(ic, steps, active?.selected, active?.original?.first) ?: return false
         if (active == null) cursor = CursorDrag(epoch, ic, move.anchor, move.to) else active.selected = move.to
+        return true
+    }
+
+    fun moveZonedCursor(epoch: Long, ic: InputConnection, steps: Int, selecting: Boolean): Boolean {
+        val active = cursor
+        if (active != null && (active.connection !== ic || active.editor != epoch)) return false
+        val move = EditorOps.stepCursor(ic, steps, active?.selected, active?.focus,
+            selecting, if (selecting) active?.selectionAnchor else null) ?: return false
+        val drag = active ?: CursorDrag(epoch, ic, move.original, move.selected).also { cursor = it }
+        drag.selected = move.selected
+        drag.focus = move.focus
+        drag.selectionAnchor = move.anchor
         return true
     }
 

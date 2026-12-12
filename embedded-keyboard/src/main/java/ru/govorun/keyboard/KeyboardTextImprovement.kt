@@ -44,11 +44,11 @@ class KeyboardTextImprovement(
     private var insertion: Insertion? = null
 
     /** Only explicit selection or the last confirmed dictation at its verified caret. */
-    internal fun rememberableText(): String? {
+    internal fun rememberableText(allowSelection: Boolean = true): String? {
         val ic = connection() ?: return null
         if (!isKeyboardToolTextField(editor())) return null
         val current = snapshot(ic) ?: return null
-        if (current.hasSelection) {
+        if (current.hasSelection && allowSelection) {
             val selection = ic.getSelectedText(0)?.toString() ?: return null
             return selection.takeIf { it.isNotBlank() && it.length <= 4000 }
         }
@@ -66,16 +66,17 @@ class KeyboardTextImprovement(
             !confirmed.target.belowMinimum(minimum) }
     }
 
-    fun confirmInsertion(text: String, original: String? = null, append: Boolean = false) {
-        val ic = connection() ?: return
-        val info = editor()?.takeIf(::isKeyboardToolTextField) ?: return
-        val current = snapshot(ic) ?: return
+    fun confirmInsertion(text: String, original: String? = null, append: Boolean = false,
+                         expectedEnd: Int? = null): Boolean {
+        val ic = connection() ?: return false
+        val info = editor()?.takeIf(::isKeyboardToolTextField) ?: return false
+        val current = snapshot(ic) ?: return false
         val end = current.selection.first
         val start = end - text.length
-        if (text.isBlank() || current.hasSelection || start < current.offset ||
+        if (text.isBlank() || current.hasSelection || (expectedEnd != null && end != expectedEnd) || start < current.offset ||
             !current.text.regionMatches(start - current.offset, text, 0, text.length)) {
             clearInsertion()
-            return
+            return false
         }
         val prior = insertion?.takeIf { append && it.ic === ic && it.info === info &&
             it.target.end == start && current.contains(it.target) }
@@ -83,7 +84,7 @@ class KeyboardTextImprovement(
         val target = Target(end - value.length, value)
         insertion = null
         if (target.trimmed.codePointCount(0, target.trimmed.length) > maximumCharacters ||
-            current.formatted(target.start, target.end)) return
+            current.formatted(target.start, target.end)) return false
         insertion = Insertion(ic, info, target)
         if (original != null && original != text) {
             val local = start - current.offset
@@ -92,6 +93,7 @@ class KeyboardTextImprovement(
                 current.text.substring((local - ANCHOR).coerceAtLeast(0), local),
                 current.text.substring(current.end, (current.end + ANCHOR).coerceAtMost(current.text.length)))
         }
+        return true
     }
 
     private fun target(current: Snapshot): Target? {
@@ -304,6 +306,7 @@ class KeyboardTextImprovement(
     }
 
     private fun apply(ic: InputConnection, info: EditorInfo, current: Snapshot, target: Target, revised: String): Boolean {
+        val carried = tracksExactDictation(ic, info, current, target)
         val selected = current.selection
         val end = target.start + revised.length
         val position = end to end
@@ -318,6 +321,7 @@ class KeyboardTextImprovement(
         edit = Edit(ic, info, target, revised, undoPosition, position,
             current.text.substring((local - ANCHOR).coerceAtLeast(0), local),
             current.text.substring(localEnd, (localEnd + ANCHOR).coerceAtMost(current.text.length)))
+        if (carried) carryDictationThroughEdit(ic, info, target.start, revised, position)
         onApplied()
         feedback(R.string.keyboard_proofread_applied)
         return true
@@ -326,9 +330,12 @@ class KeyboardTextImprovement(
     private fun toggle(ic: InputConnection, current: Snapshot, previous: Edit) {
         val apply = !previous.applied
         val position = if (apply) previous.revisedSelection else previous.originalSelection
+        val before = if (previous.applied) previous.revised else previous.target.text
+        val carried = tracksExactDictation(ic, previous.editor, current, Target(previous.target.start, before))
         val value = if (apply) previous.revised else previous.target.text
         if (replace(ic, previous.target.start, previous.end, value, current.selection, position)) {
             previous.applied = apply
+            if (carried) carryDictationThroughEdit(ic, previous.editor, previous.target.start, value, position)
             onApplied()
             feedback(if (apply) R.string.keyboard_proofread_applied else R.string.keyboard_proofread_undone)
         } else {
@@ -336,6 +343,19 @@ class KeyboardTextImprovement(
             feedback(R.string.keyboard_proofread_failed)
         }
         onStateChanged()
+    }
+
+    private fun tracksExactDictation(ic: InputConnection, info: EditorInfo, current: Snapshot, target: Target) =
+        insertion?.let { it.ic === ic && it.info === info && !current.hasSelection &&
+            it.target == target && current.selection.second == target.end && current.contains(target) } == true
+
+    // A verified edit replaces the same dictated range. Keep the new text, never the stale transcript.
+    private fun carryDictationThroughEdit(
+        ic: InputConnection, info: EditorInfo, start: Int, text: String, position: Pair<Int, Int>,
+    ) {
+        val updated = Target(start, text)
+        insertion = if (connection() === ic && editor() === info && text.length <= 4000 &&
+            position == (updated.end to updated.end)) Insertion(ic, info, updated) else null
     }
 
     fun selectionChanged(start: Int, end: Int) {

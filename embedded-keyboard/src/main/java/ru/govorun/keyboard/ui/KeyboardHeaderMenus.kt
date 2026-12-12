@@ -13,8 +13,9 @@ internal fun KeyboardHeader.showEditStyles(anchor: View, inTools: Boolean = fals
     val state = tools.editState()
     if (active || recordingBar.dropAnimating || state.pending) return
     val fromPanel = anchor === compactEditButton
-    val recovery = (if (fromPanel && compactMode) compactRecovery(state) else emptyList()) +
-        (if (tools.canRemember()) listOf(ProductTextStyleItem("Запомнить", tools.remember)) else emptyList())
+    val restore = if (fromPanel && compactMode) compactRecovery(state) else emptyList()
+    val remember = if (tools.canRemember()) listOf(ProductTextStyleItem("Запомнить", tools.remember)) else emptyList()
+    val recovery = remember + restore
     val beside = compactMode && floatingVertical
     host.keyboardEditNetworkBlock?.let {
         panelMenu.showEdit(anchor, it, recovery, beside)
@@ -49,11 +50,24 @@ internal fun KeyboardHeader.showEditStyles(anchor: View, inTools: Boolean = fals
     val styles = host.keyboardEditStyles().filter {
         it.id != KeyboardEditStyle.DICTATION && host.keyboardEditStyleAvailable(it.id)
     }
-    val items = styles.distinctBy(KeyboardEditStyle::id).map { style ->
-        ProductTextStyleItem(style.name, { commandBar.applyMenuStyle(style, target, inTools) })
+    val (translations, textStyles) = styles.distinctBy(KeyboardEditStyle::id).partition {
+        it.id == "RU_TO_EN" || it.id == "EN_TO_RU"
     }
-    panelMenu.showEdit(anchor, "", recovery + items, beside, title = null)
+    fun item(style: KeyboardEditStyle) =
+        ProductTextStyleItem(style.name, { commandBar.applyMenuStyle(style, target, inTools) })
+    val items = groupedTextActions(remember, textStyles.map(::item) + restore, translations.map(::item))
+    panelMenu.showEdit(anchor, "", items, beside, title = null)
 }
+
+private fun groupedTextActions(vararg groups: List<ProductTextStyleItem>): List<ProductTextStyleItem> =
+    buildList {
+        for (group in groups) {
+            if (group.isEmpty()) continue
+            val first = group.first()
+            add(first.copy(separatorBefore = isNotEmpty()))
+            addAll(group.drop(1))
+        }
+    }
 
 internal fun KeyboardHeader.compactRecovery(state: KeyboardEditState) = buildList {
     if (canRestore()) add(ProductTextStyleItem("Вернуть текст", ::runCompactRestore))
