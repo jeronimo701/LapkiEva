@@ -71,8 +71,12 @@ internal class EditorGestures {
         val drag = cursor ?: return true
         cursor = null
         if (drag.editor != epoch || drag.connection !== ic) return false
-        if (cancel && (EditorOps.position(ic) != drag.selected ||
-                (drag.selected != drag.original && !ic.setSelection(drag.original.first, drag.original.second)))) return false
+        if (cancel) {
+            val current = EditorOps.position(ic)
+            val reversed = drag.selected.second to drag.selected.first
+            if (current != drag.selected && current != reversed) return false
+            if (current != drag.original && !ic.setSelection(drag.original.first, drag.original.second)) return false
+        }
         spaceDragSelection = if (cancel) drag.original else drag.selected
         return true
     }

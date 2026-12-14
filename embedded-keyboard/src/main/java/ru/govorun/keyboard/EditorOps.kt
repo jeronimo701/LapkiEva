@@ -137,10 +137,17 @@ object EditorOps {
             if (next != BreakIterator.DONE) position = next
         }
         val focus = position + e.offset
-        val first = minOf(anchor ?: focus, focus)
-        val last = maxOf(anchor ?: focus, focus)
-        val selected = first to last
-        return if (selected == from || ic.setSelection(first, last)) ZonedMove(from, selected, focus, anchor) else null
+        // A backward range is intentional: editors scroll to the focus (second
+        // endpoint), not the anchor. Sorting here keeps the right edge in view.
+        val selected = (anchor ?: focus) to focus
+        if (selected == from || selected == expected && selected == (from.second to from.first)) {
+            return ZonedMove(from, selected, focus, anchor)
+        }
+        // Some editors reject reversed ranges. Preserve their existing selection
+        // support without losing track of the focus kept by the gesture.
+        val accepted = ic.setSelection(selected.first, selected.second) ||
+            selected.first > selected.second && ic.setSelection(selected.second, selected.first)
+        return if (accepted) ZonedMove(from, selected, focus, anchor) else null
     }
 
     data class CursorMove(val anchor: Pair<Int, Int>, val to: Pair<Int, Int>)

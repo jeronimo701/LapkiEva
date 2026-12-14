@@ -454,7 +454,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         val selection = c to d
         val dragSelection = gestures.spaceDragSelection
         // The drag already handled this position. An older notification may also arrive after release.
-        if (selection == dragSelection) return
+        if (selection == dragSelection || dragSelection?.let { selection == (it.second to it.first) } == true) return
         // The editor acknowledges our own swipe commit with a selection update.
         val confirmsSwipe = wordEdit.undo?.let {
             it.editor == epoch && it.connection === currentInputConnection && it.end == c
