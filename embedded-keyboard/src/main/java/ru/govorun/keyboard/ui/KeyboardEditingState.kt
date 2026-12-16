@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package ru.govorun.keyboard.ui
 
+import ru.govorun.keyboard.suggestions.shiftCaseCandidate
+
 import ru.govorun.keyboard.suggestions.canUseSystemDictionary
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -121,7 +123,11 @@ internal fun KeyboardService.refreshBar() {
         backspace.supportsWords(currentInputEditorInfo, password)) {
         inlineSpellingLanguage = if (surface.russian) "ru" else "en"
     } else inlineSpellingLanguage = null
-    header.render(p, if (show) suggestions.offer.words else emptyList(),
+    val caseCandidate = if (show && !recovery && header.editMode != KeyboardContextualEdit.SELECTED)
+        shiftCaseCandidate() else null
+    val offeredWords = if (!show) emptyList() else if (caseCandidate == null) suggestions.offer.words
+        else listOf(caseCandidate) + suggestions.offer.words.filterNot { it.equals(caseCandidate, ignoreCase = true) }
+    header.render(p, offeredWords,
         if (privateMode && status == "Готово") "Приватное поле" else status, voice.phase, password || surface.numeric,
         recovery, surface.compact, suggestions.offer.alternateSpelling, suggestions.offer.recommendation,
         canSwipeWhileFinishing(), suggestions.offer.swipeAlternatives,

@@ -37,8 +37,8 @@ android {
             ndk { abiFilters += if (providers.gradleProperty("lapkiArm64").orNull == "true")
                 listOf("arm64-v8a") else listOf("arm64-v8a","x86_64") }
         }
-        versionCode = 29
-        versionName = "1.1.11"
+        versionCode = 30
+        versionName = "1.1.12"
         if (providers.gradleProperty("lapkiArm64").orNull == "true") { ndk { abiFilters += "arm64-v8a" } }
     }
     compileOptions {

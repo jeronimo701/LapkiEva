@@ -117,6 +117,7 @@ internal fun KeyboardService.pressShift(longPress: Boolean = false) {
     if (capsLock) {
         resetShift()
         refreshCase()
+        refreshBar()
         return
     }
     val now = SystemClock.uptimeMillis()
@@ -124,6 +125,7 @@ internal fun KeyboardService.pressShift(longPress: Boolean = false) {
     shift = !capsLock && !surface.upper
     shiftTime = if (capsLock) 0L else now
     surface.updateCase(capsLock || shift, capsLock)
+    refreshBar()
 }
 
 internal fun KeyboardService.holdShift(): Boolean {
