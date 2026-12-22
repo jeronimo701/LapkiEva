@@ -39,6 +39,7 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
     internal val englishSpaceBias: (Char) -> Float = { 0f },
     internal val suppressGlobe: (Long) -> Boolean = { false },
     internal val lastLetterTapTime: () -> Long? = { null },
+    internal val typedLetterCount: () -> Int = { 0 },
     internal val fairyPageScroll: (Int) -> Unit = {},
     internal val letterPunctuationAction: (String) -> Unit = action,
     internal val zonedCursor: ((Int, Boolean) -> Unit)? = null) : View(context) {
@@ -339,6 +340,7 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
     internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     internal var recentLetterAtDown = false
     internal var lastLetterReleaseTime: Long? = null
+    internal var deferredLetterSwipe = false
     internal val spaceFollowsLetter get() = lastLetterReleaseTime?.let {
         typingDownTime - it in 0L until SpaceCursorGesture.TYPING_GUARD_MS
     } == true

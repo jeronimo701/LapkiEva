@@ -14,7 +14,9 @@ final class LapkiDictationSettings {
  static boolean smart(Context c){return flag(c,SMART,true);}
  static boolean period(Context c){return flag(c,PERIOD,true);}
  static boolean mask(Context c){return flag(c,MASK,false);}
- static boolean pauseMusic(Context c){return flag(c,"pause_music",false);}
+ static boolean pauseMusic(Context c){return flag(c,"pause_music",true);}
+ static String microphoneMode(Context c){try{return prefs(c).getString("mic_mode","AUTO");}catch(ClassCastException bad){return "AUTO";}}
+ static void setMicrophoneMode(Context c,String v){prefs(c).edit().putString("mic_mode",v).apply();}
  static void setPauseMusic(Context c,boolean v){prefs(c).edit().putBoolean("pause_music",v).apply();}
  static void setSmart(Context c,boolean v){prefs(c).edit().putBoolean(SMART,v).apply();}
  static void setPeriod(Context c,boolean v){prefs(c).edit().putBoolean(PERIOD,v).apply();}

@@ -178,3 +178,16 @@ The russian-initial-omissions.bin index uses canonical spellings from the
 packaged Russian vocabulary. Its sorted index records interior letter omissions
 accepted by the Russian correction model. The index is licensed under
 CC BY-SA 4.0 with the same source credits as the vocabulary above.
+
+
+Optional ё restoration index (russian-yo-spellings.bin): the same OpenCorpora
+revision 417150 supplies exact inflected forms. The bitmap marks a single
+attested ё variant where the spelling with е has no independent exact analysis.
+It is bound to the existing vocabulary and distributed under CC BY-SA 4.0 with
+the OpenCorpora attribution above. Build with tools/build_russian_yo_spellings.py.
+
+
+russian-short-usage.bin records frequent short forms and counts after a comma
+from a training split of Russian Tatoeba sentences. The source, contributors
+and CC BY 2.0 France attribution are in Tatoeba-short-usage.json. The file
+contains aggregated statistics only. See tools/build_russian_short_usage.py.

@@ -91,13 +91,19 @@ internal fun KeyboardService.improveText(
         header.showNotice(it)
         return
     }
-    textImprovement.value.click(style, expected, keyboardEditMinimumForRoute()) {
-        if (!textEditHost.keyboardEditStyleAvailable(style) ||
-            style != null && textEditHost.keyboardEditStyles().none { it.id == style }) {
-            improvementFeedback(if (selfHostedEdits()) R.string.keyboard_proofread_own_unavailable
-                else R.string.keyboard_proofread_unavailable)
-            false
-        } else true
+    // Stop the small predictor before the separate Qwen/rewrite request or availability check.
+    typedSuggestions.setNeuralPaused(true)
+    try {
+        textImprovement.value.click(style, expected, keyboardEditMinimumForRoute()) {
+            if (!textEditHost.keyboardEditStyleAvailable(style) ||
+                style != null && textEditHost.keyboardEditStyles().none { it.id == style }) {
+                improvementFeedback(if (selfHostedEdits()) R.string.keyboard_proofread_own_unavailable
+                    else R.string.keyboard_proofread_unavailable)
+                false
+            } else true
+        }
+    } finally {
+        typedSuggestions.setNeuralPaused(textImprovement.value.state.pending)
     }
 }
 

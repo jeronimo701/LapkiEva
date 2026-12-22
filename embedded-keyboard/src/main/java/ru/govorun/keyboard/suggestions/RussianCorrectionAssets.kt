@@ -24,7 +24,8 @@ internal fun loadRussianCorrectionModel(dictionary: TypedLexicon, context: Russi
         optional("contextual-repeat.bin") { ContextualRepeatCorrection.load(it, dictionary) },
         optional("literal-preservation.bin") { LiteralPreservation.load(it, dictionary) },
         literalForms ?: optional("literal-forms.bin") { RussianLiteralForms(it.readBytes(), dictionary) },
-        optional("place-spellings.tsv", RussianPlaceSpellings::load))
+        optional("place-spellings.tsv", RussianPlaceSpellings::load),
+        optional("short-usage.bin") { RussianShortUsage(it.readBytes()) })
 }
 
 /** Immutable word evidence and observed editing rules in the frozen ranker asset. */

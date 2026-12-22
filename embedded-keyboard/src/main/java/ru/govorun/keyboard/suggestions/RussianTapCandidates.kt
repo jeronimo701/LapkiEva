@@ -320,6 +320,57 @@ internal class RussianTapCandidates(
     data class Alternative(val word: String, val cost: Int, val score: Double, val count: Int)
 
     /** An intact edge or middle fragment can survive an omission, an extra key or a transposition. */
+    fun twoExtraTaps(raw: String, cost: (String) -> Int, expired: () -> Boolean): List<Alternative> {
+        if (raw.length !in EXTRA_LENGTHS || expired() || raw.any { it !in 'а'..'я' }) return emptyList()
+        val length = raw.length - 2
+        val exact = IntArray(32)
+        val nearby = IntArray(32) // Includes the pressed key.
+        for (i in raw.indices) {
+            val c = raw[i] - 'а'
+            exact[c] = exact[c] or (1 shl i)
+            for (other in letters[c]) nearby[other] = nearby[other] or (1 shl i)
+        }
+        val matches = mutableMapOf<String, Alternative>()
+        var visited = 0
+        for (slot in 0..2 step 2) {
+            val start = position(length, slot)
+            for (i in start..start + 2) for (j in i + 1..start + 3) {
+                val key = bucket(length, slot, raw[i] - 'а', raw[j] - 'а')
+                for (offset in offsets[key] until offsets[key + 1]) {
+                    if (visited++ and 31 == 0 && expired()) return emptyList()
+                    val id = ids[offset]
+                    val count = table.frequency(id)
+                    if (count < 15 || !matchesExtraTaps(id, length, exact, nearby)) continue
+                    val word = table.word(id)
+                    val normalized = TypedLexicon.key(word)
+                    val previous = matches[normalized]
+                    if (previous != null && previous.count >= count) continue
+                    val distance = cost(normalized)
+                    matches[normalized] = Alternative(word, distance, score(count, distance), count)
+                }
+            }
+        }
+        return if (expired()) emptyList() else matches.values.sortedByDescending { it.score }
+    }
+
+    private fun matchesExtraTaps(id: Int, length: Int, exact: IntArray, nearby: IntArray): Boolean {
+        // Bit d means d surplus touches have been skipped so far. Before consuming
+        // the next letter, each path can skip any of the remaining two touches.
+        fun skip(bits: Int) = (bits or (bits shl 1) or (bits shl 2)) and 7
+        var straight = 1
+        var withSlip = 1
+        for (i in 0 until length) {
+            val c = table.russianLetter(id, i) - 'а'
+            if (c !in 0..31) return false
+            val match = exact[c] ushr i
+            withSlip = (skip(withSlip) and match) or (skip(straight) and (nearby[c] ushr i))
+            if (withSlip == 0) return false
+            straight = skip(straight) and match
+        }
+        // Remaining surplus touches may follow the final dictionary letter.
+        return true
+    }
+
     fun alternatives(raw: String, cost: (String) -> Int, expired: () -> Boolean): List<Alternative> {
         val n = raw.length
         if (n !in MIN..MAX || raw.any { it !in 'а'..'я' }) return emptyList()
@@ -392,6 +443,7 @@ internal class RussianTapCandidates(
     private fun bucket(n: Int, slot: Int, a: Int, b: Int) = ((n - MIN) * 3 + slot) * PAIRS + a * 32 + b
 
     companion object {
+        val EXTRA_LENGTHS = 9..14
         const val MIN = 5
         val ALIGNED_LENGTHS = MIN..15
         const val MIN_SHIFTED = 9

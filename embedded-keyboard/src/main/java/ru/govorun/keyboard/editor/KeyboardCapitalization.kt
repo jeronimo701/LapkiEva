@@ -96,6 +96,11 @@ private fun KeyboardService.automaticCaseAtCaret(): Boolean {
     if (modes == 0) return false
     val connection = currentInputConnection ?: return false
     if (!backspace.confirmedFreshPrefix(connection).isNullOrEmpty()) return false
+    if (surface.russian && !privateMode && !KeyboardTextContext.isAddressField(type) &&
+        modes == InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) {
+        val before = connection.getTextBeforeCursor(RussianAbbreviations.LOOKBACK, 0)
+        if (before != null && RussianAbbreviations.keepsLowercase(before)) return false
+    }
     if (hasSmartPunctuation(connection)) {
         // Evaluate capitals with the blank that will be inserted along with the next letter.
         val before = connection.getTextBeforeCursor(128, 0)
@@ -184,6 +189,9 @@ internal fun KeyboardService.key(value: String, fromLetterPunctuation: Boolean =
         if (value == "⌫" && deletionCandidate != null) finishDeletionUndo()
         typedDigit = if (accepted && digitEnd != null) AcceptedCandidate(ic, digitEnd, value) else null
         if (accepted) {
+            if (!privateMode && !password && !voice.active && surface.russian &&
+                !surface.isSymbolPage && (value == "Пробел" || value.singleOrNull()?.isLetter() == true))
+                typedSuggestions.onNeuralTyping()
             if (typedDigit != null && !surface.compact) pendingTypedSuggestions = true
             scheduleTypedRefresh()
         }

@@ -288,7 +288,7 @@ private fun KeyboardService.correctTypedWord(value: String, ic: InputConnection,
         !queryOrAddress || KeyboardTextContext.isQueryWord(text, start, end)
     }) { input ->
         val replacement = if (systemWords(language).protects(input.word)) null
-            else typedSuggestions.commitBoundary(language, input, personalize, profanity)
+            else typedSuggestions.commitBoundary(language, input, personalize, profanity, space = value == "Пробел")
         replacement?.takeUnless { personalize && KeyboardLearning.ignored(this, it) }
     }
 }

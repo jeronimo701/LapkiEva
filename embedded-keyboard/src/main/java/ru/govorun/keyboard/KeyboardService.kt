@@ -173,6 +173,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         typedSuggestions.prepareAutoCorrection(if (Appearance.prefs(this).getString("language", "ru") == "en") "en" else "ru")
         Appearance.prefs(this).registerOnSharedPreferenceChangeListener(preferenceListener)
         voice = Dictation(this, { text, recording ->
+            typedSuggestions.setNeuralVoicePaused(voice.active)
             if (voice.phase != VoicePhase.PROCESSING) dictationEditor.finishProcessing()
             if (!voice.active) dictationTarget = null
             status = text
@@ -206,6 +207,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         inputMeter.start(info, restarting && identity != null && identity == editorIdentity)
         editorIdentity = identity
         invalidateEditor(preserveTypedWord = resumed); voice.stop()
+        typedSuggestions.setNeuralVisible(false)
         password = isKeyboardPasswordInput(info?.inputType ?: 0)
         privateMode = password || (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         refreshSystemDictionary()
@@ -226,6 +228,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             info, restarting && visible, surface.compact, hardwareKeyboardMode(), landscapeOpensCompact(),
         )
         visible = true
+        typedSuggestions.setNeuralVisible(!privateMode && !password)
         restoreSelectionForTextEdit(info)
         voice.setVisible(true)
         warmTemplates()
@@ -245,8 +248,8 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         refreshCase(); resize()
         scheduleTypedRefresh()
     }
-    override fun onFinishInputView(finishingInput: Boolean) { lowerTools?.collapse(); if (finishingInput) finishTypedWord(); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onFinishInputView(finishingInput) }
-    override fun onWindowHidden() { visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onWindowHidden() }
+    override fun onFinishInputView(finishingInput: Boolean) { typedSuggestions.setNeuralVisible(false); lowerTools?.collapse(); if (finishingInput) finishTypedWord(); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onFinishInputView(finishingInput) }
+    override fun onWindowHidden() { typedSuggestions.setNeuralVisible(false); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onWindowHidden() }
 
     internal fun scheduleSwipePreparation() {
         if (decodeWorker.isShutdown) return
@@ -264,7 +267,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             }
         }
     }
-    override fun onFinishInput() { finishTypedWord(); invalidateEditor(); voice.stop(); super.onFinishInput(); editorIdentity = null }
+    override fun onFinishInput() { typedSuggestions.setNeuralVisible(false); finishTypedWord(); invalidateEditor(); voice.stop(); super.onFinishInput(); editorIdentity = null }
     internal val backspace = BackspaceEditing()
 
     private data class EditorIdentity(val app: String?, val field: Int, val type: Int, val options: Int)
@@ -296,13 +299,17 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
 
     internal val keyboardEditMaximumCharacters get() = (application as EmbeddedVoiceProvider).keyboardEditMaximumCharacters
 
-    internal val textImprovement = lazy {
+    internal val textImprovement: Lazy<KeyboardTextImprovement> = lazy {
         KeyboardTextImprovement(
             maximumCharacters = keyboardEditMaximumCharacters,
             connection = { currentInputConnection.takeIf { canImproveText() } },
             editor = { currentInputEditorInfo.takeIf(::isKeyboardToolTextField) },
             request = { text, info, style, completed -> voice.improve(text, info, style, completed) },
-            onStateChanged = { refreshBar() },
+            onStateChanged = {
+                val state = textImprovement.value.state
+                typedSuggestions.setNeuralPaused(state == KeyboardEditState.CHECKING || state == KeyboardEditState.WORKING)
+                refreshBar()
+            },
             onApplied = ::afterToolEdit,
             onTooShort = { header.showEditMinimum(it) },
             feedback = ::improvementFeedback,

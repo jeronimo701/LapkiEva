@@ -8,6 +8,7 @@ import android.inputmethodservice.InputMethodService
 import android.media.*
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.inputmethod.EditorInfo
 import ru.govorun.keyboard.*
 import java.io.ByteArrayOutputStream
@@ -40,7 +41,7 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         private set
     override val active get() = phase == VoicePhase.LISTENING || phase == VoicePhase.PROCESSING
     override val capturing get() = phase == VoicePhase.LISTENING
-    private class Capture(val recorder: AudioRecord, val finish: AtomicBoolean = AtomicBoolean(false))
+    private class Capture(val recorder: AudioRecord, val route: LapkiMicRoute, val finish: AtomicBoolean = AtomicBoolean(false))
     override fun setVisible(visible: Boolean) {
         this.visible = visible
         if (!visible) { retryNote = null; cancel() }
@@ -61,11 +62,14 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         if (phase != VoicePhase.READY) state(VoicePhase.READY, "Готово")
     }
     private fun stopRecorder() {
-        recordingAudioFocus.release()
-        val c = capture ?: return
+        val c = capture
         capture = null
-        c.finish.set(true)
-        runCatching { c.recorder.stop() }
+        if (c != null) {
+            c.finish.set(true)
+            runCatching { c.recorder.stop() }
+            c.route.close()
+        }
+        recordingAudioFocus.release()
     }
     private fun state(value: VoicePhase, label: String) {
         phase = value
@@ -82,43 +86,78 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         }
         val size = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (size <= 0) { this.editor.showDictationNotice("Микрофон недоступен"); return }
+        val mode = LapkiMicMode.stored(LapkiDictationSettings.microphoneMode(service))
+        val route = LapkiMicRoute.open(service, mode)
+        if (route == null) { this.editor.showDictationNotice("${mode.title}: микрофон недоступен. Проверь подключение или выбери Авто"); return }
         val recorder = try {
             AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, maxOf(4096, size * 2))
-        } catch (_: RuntimeException) { this.editor.showDictationNotice("Микрофон недоступен"); return }
+        } catch (_: RuntimeException) { route.close(); this.editor.showDictationNotice("Микрофон недоступен"); return }
+        if (!route.apply(recorder)) {
+            recorder.release(); route.close(); this.editor.showDictationNotice("Не удалось выбрать микрофон: ${mode.title}"); return
+        }
         try { recorder.startRecording() } catch (_: RuntimeException) {
-            recorder.release(); this.editor.showDictationNotice("Микрофон недоступен"); return
+            recorder.release(); route.close(); this.editor.showDictationNotice("Микрофон недоступен"); return
+        }
+        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            recorder.release(); route.close(); this.editor.showDictationNotice("Микрофон недоступен"); return
         }
         this.editor.beginDictationEditSession()
         val idx = ++generation
         val selectedModel = SharedGiga.selected(service)
-        val running = Capture(recorder)
+        val running = Capture(recorder, route)
         capture = running
         rememberThisRecording = false
         canAttachNote = notebook.available()
-        state(VoicePhase.LISTENING, "Слушаю…")
+        state(VoicePhase.LISTENING, if (route.expectedId == null) "Слушаю…" else "Проверяю микрофон…")
         if (LapkiDictationSettings.pauseMusic(service)) recordingAudioFocus.acquire()
         localWarmup = SharedGiga.prepare(service, selectedModel)
         Thread({
             val audio = ByteArrayOutputStream()
             val buffer = ByteArray(4096)
+            val tracker = LapkiMicTracker(route.expectedId, SystemClock.uptimeMillis())
+            var routeFailed = false
+            var routeShown = route.expectedId == null
             try {
                 while (!running.finish.get() && audio.size() < 1_920_000) {
+                    val beforeRoute = route.expectedId?.let { route.routeId(recorder) }
                     val count = recorder.read(buffer, 0, minOf(buffer.size, 1_920_000 - audio.size()))
-                    if (count <= 0) break
-                    audio.write(buffer, 0, count - count % 2)
+                    if (running.finish.get()) {
+                        // Preserve the previous Auto-mode stop behavior; an explicit route
+                        // must prove both sides of the read and cannot retain an uncertain final block.
+                        if (route.expectedId == null && count > 0) audio.write(buffer, 0, count - count % 2)
+                        break
+                    }
+                    if (count <= 0) { if (route.expectedId != null) routeFailed = true; break }
+                    when (tracker.check(beforeRoute, route.expectedId?.let { route.routeId(recorder) }, SystemClock.uptimeMillis())) {
+                        LapkiMicTracker.Step.DISCARD -> continue // No PCM retained until the real input is validated.
+                        LapkiMicTracker.Step.FAIL -> { routeFailed = true; break }
+                        LapkiMicTracker.Step.ACCEPT -> {
+                            if (!routeShown) { routeShown = true; main.post {
+                                if (idx == generation && capture === running && !running.finish.get()) state(VoicePhase.LISTENING, "Слушаю… · ${mode.title}")
+                            } }
+                            audio.write(buffer, 0, count - count % 2)
+                        }
+                    }
                 }
             } catch (_: RuntimeException) {
-                // A recorder route can disappear during capture. Still retire this capture below.
+                if (!running.finish.get() && route.expectedId != null) routeFailed = true
             } finally {
                 runCatching { recorder.stop() }
                 recorder.release()
+                route.close()
             }
             main.post {
                 if (idx != generation || !visible) return@post
                 if (capture === running) {
                     capture = null
                     recordingAudioFocus.release()
+                }
+                if (routeFailed) {
+                    rememberThisRecording = false; canAttachNote = false
+                    localWarmup?.cancel(false); localWarmup = null
+                    state(VoicePhase.READY, "Маршрут микрофона изменился или недоступен: ${mode.title}. Запись отменена")
+                    return@post
                 }
                 val pcm = audio.toByteArray()
                 val saveNote = rememberThisRecording

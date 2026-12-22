@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <queries><provider android:authorities="user_dictionary" /></queries>
     <application>
+        <service android:name="ru.govorun.keyboard.suggestions.LapkiNextWordService" android:process=":lapki_nextword" android:exported="false" />
         <activity android:name="ru.govorun.keyboard.KeyboardTemplateActivity"
             android:process=":ime" android:exported="false" android:excludeFromRecents="true"
             android:taskAffinity="" android:theme="@style/Theme.Govorun.KeyboardSheet" />

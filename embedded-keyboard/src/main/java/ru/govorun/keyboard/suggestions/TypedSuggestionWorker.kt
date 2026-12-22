@@ -25,12 +25,20 @@ internal class TypedSuggestionWorker(
     private val worker = KeyboardWorkers.single("KeyboardSuggestions", Process.THREAD_PRIORITY_BACKGROUND / 2)
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicLong()
+    private val neural = LapkiNextWordModel(context, main)
+    fun setNeuralVisible(value: Boolean) = neural.setVisible(value)
+    private val neuralPause = NeuralPauseState()
+    fun setNeuralPaused(value: Boolean) { neuralPause.editor(value); neural.setPaused(neuralPause.paused) }
+    fun setNeuralVoicePaused(value: Boolean) { neuralPause.voice(value); neural.setPaused(neuralPause.paused) }
+    fun onNeuralTyping() { neuralPause.typed(); neural.setPaused(neuralPause.paused); if (!neuralPause.paused) neural.acceptedTyping() }
     private val profanityFilter by lazy(sharedProfanityFilter)
     private data class Boundary(val language: String, val input: BackspaceEditing.TypedEvidence,
         val personalize: Boolean, val profanity: Boolean, val personalGeneration: Long) {
         @Volatile var decision: BoundaryDecision? = null
     }
-    data class BoundaryDecision(val replacement: String?)
+    data class BoundaryDecision(val replacement: String?, val spaceOnly: Boolean = false) {
+        fun forDelimiter(space: Boolean) = replacement.takeIf { space || !spaceOnly }
+    }
     private val correctionData = TypingDictionaries(context, worker) { profanityFilter }
     private val dictionaries = mutableMapOf<String, TypedDictionary>()
     @Volatile private var boundary: Boundary? = null
@@ -49,10 +57,19 @@ internal class TypedSuggestionWorker(
         if (request == boundary) return
         boundary = request
         worker.execute {
-            if (boundary === request)
-                request.decision = BoundaryDecision(autoCorrect(language, request.input, personalize, profanity) {
-                    boundary !== request
-                })
+            if (boundary === request) {
+                val cancelled = { boundary !== request }
+                val replacement = autoCorrect(language, request.input, personalize, profanity, cancelled = cancelled)
+                val data = correctionData.ready(language)
+                val short = if (replacement == null && language == "ru" && (input.adjacentWord || input.afterComma) &&
+                    input.word.length in 2..3 && data != null && !cancelled() &&
+                    !data.vocabulary.words.contains(input.word) && profanityFilter.visible(input.word, profanity)) {
+                    data.ranker?.shortNeighbors?.choose(input.word, input.history, input.taps,
+                        if (input.word.length == 2) input.rapidPair else input.rapidRun, input.afterComma, cancelled)
+                        ?.takeIf { it.automatic }?.let { permittedSpelling(data, language, input.word, it.word, personalize, profanity, false) }
+                } else null
+                if (!cancelled()) request.decision = BoundaryDecision(replacement ?: short, spaceOnly = replacement == null && short != null)
+            }
         }
     }
 
@@ -65,17 +82,17 @@ internal class TypedSuggestionWorker(
             (!personalize || it.personalGeneration == PersonalDictionary.profile(context).feedback.generation()) }
 
     fun commitBoundary(language: String, input: BackspaceEditing.TypedEvidence, personalize: Boolean,
-        profanity: Boolean): String? {
+        profanity: Boolean, space: Boolean = false): String? {
         val evidence = boundaryEvidence(language, input)
         val request = matchingBoundary(language, evidence, personalize, profanity)
-        request?.decision?.let { return it.replacement }
+        request?.decision?.let { return it.forDelimiter(space) }
         val full = correctionData.ready(language)
         if (full != null) {
             val deadline = System.nanoTime() + 2_000_000L
             val replacement = autoCorrect(language, evidence, personalize, profanity, foreground = true) {
                 request?.decision != null || System.nanoTime() >= deadline
             }
-            request?.decision?.let { return it.replacement }
+            request?.decision?.let { return it.forDelimiter(space) }
             if (replacement != null || System.nanoTime() < deadline) return replacement
             // The primary dictionary has no split flags. Keep the bounded exact lookup available
             // when the foreground ranking budget expires before the background decision is ready.
@@ -106,6 +123,9 @@ internal class TypedSuggestionWorker(
         if (full == null) initialCorrection(data, language, input, personalize, profanity)?.let { return it }
         if (original.drop(1).any(Char::isUpperCase) || !profanityFilter.visible(original, profanity)) return null
         val russian = language == "ru"
+        if (russian) data.yo?.restore(original)?.let { spelling ->
+            permittedSpelling(data, language, original, spelling, personalize, profanity, false)?.let { return it }
+        }
         val neighbors = if (russian || original.length == 3) input.neighbors else emptyList()
         val hyphen = data.hyphens?.correction(original, adjacentTap = true)
         val adjacent = if (input.adjacentWord) input.history else emptyList()
@@ -122,7 +142,7 @@ internal class TypedSuggestionWorker(
                 ?.takeIf { data.ranker?.unlistedSpelling(raw, protectPlaces = true) == true }
         } else null
         val proposed = (common ?: name ?: hyphen ?: infinitive ?: ending ?: if (data.ranker != null) {
-            data.ranker.replacement(original, input.history, neighbors, !foreground, input.taps, input.rapidPair, cancelled)
+            data.ranker.replacement(original, input.history, neighbors, !foreground, input.taps, input.rapidPair, input.rapidRun, cancelled)
                 ?: data.ranker.measuredFallback(original, input.taps, adjacent.lastOrNull(), input.rapidRun, cancelled)
         } else data.lexicon?.let { lexicon ->
             lexicon.automaticCorrection(original, weighted = russian, touchNeighbors = neighbors,
@@ -149,6 +169,7 @@ internal class TypedSuggestionWorker(
         personalize: Boolean, profanity: Boolean, restoresName: Boolean): String? {
         if (data.lexicon?.predictions?.allows(replacement) == false) return null
         if (!profanityFilter.permitsReplacement(original, replacement, profanity)) return null
+        if (language == "ru" && !data.yo.allowsAutomaticSpelling(original, replacement)) return null
         if (KeyboardLearning.ignored(context, replacement)) return null
         if (personalize && !KeyboardLearning.ignored(context, original)) {
             // Earlier versions could learn a known name in lowercase simply by leaving it uncorrected.
@@ -156,12 +177,15 @@ internal class TypedSuggestionWorker(
             if (data.feedback.prefersLiteral(language, original, replacement)) return null
         }
         val spelling = if (language == "ru") {
-            data.lexicon?.predictions?.display(replacement) ?: replacement
+            if (data.yo?.restore(original).equals(replacement, ignoreCase = true)) replacement
+            else data.lexicon?.predictions?.display(replacement) ?: replacement
         } else replacement.lowercase(Locale.ROOT)
+        if (language == "ru" && !data.yo.allowsAutomaticSpelling(original, spelling)) return null
         return if (original.firstOrNull()?.isUpperCase() == true) spelling.replaceFirstChar(Char::uppercase) else spelling
     }
 
     fun cancel() {
+        neural.cancel()
         generation.incrementAndGet()
         main.removeCallbacks(submit)
         pending = null
@@ -170,7 +194,7 @@ internal class TypedSuggestionWorker(
 
     fun request(language: String, prefix: String, textContext: KeyboardTextContext.Context, type: Int, personalize: Boolean,
         profanity: Boolean, capitals: Boolean, taps: List<List<TypedLexicon.TapOption>>,
-        correctionInput: BackspaceEditing.TypedEvidence?, checkDictionaryWord: Boolean, readLearnedWords: Boolean,
+        correctionInput: BackspaceEditing.TypedEvidence?, checkDictionaryWord: Boolean, readLearnedWords: Boolean, neuralAllowed: Boolean = false,
         deliver: (List<String>, List<String>, String?, Boolean, Boolean) -> Unit) {
         cancel()
         val request = generation.get()
@@ -255,8 +279,18 @@ internal class TypedSuggestionWorker(
                 alternative != null && !literalVisible && showLiteral -> listOf(prefix, alternative)
                 else -> emptyList()
             }
-            val words = if (leading.isEmpty()) allowed else (leading + allowed)
+            val ordered = if (leading.isEmpty()) allowed else (leading + allowed)
                 .distinctBy { it.lowercase(Locale.ROOT) }.take(MAX_KEYBOARD_SUGGESTIONS)
+            // Ambiguous ё remains an independently selectable manual variant.
+            val yo = if (language == "ru" && !textContext.lookup && !protectName && first == null &&
+                planned == null && alternative == null && ordered.firstOrNull()?.equals(prefix, ignoreCase = true) == true) {
+                data.lexicon?.let { lexicon -> manualYoChoice(prefix, lexicon.prefixIds(prefix).asSequence()
+                    .takeWhile { lexicon.characterCount(it) == prefix.length }.map(lexicon::word)) {
+                    allowedHere(it) && !rejected(it) && lexicon.predictions.allows(it)
+                } }
+            } else null
+            val words = if (yo == null || ordered.any { it.equals(yo, ignoreCase = true) }) ordered else
+                (ordered.take(1) + yo + ordered.drop(1)).take(MAX_KEYBOARD_SUGGESTIONS)
             val formatted = words.map {
                 if (it == planned && replacement != null) replacement
                 else if (capitals) it.uppercase(java.util.Locale.ROOT)
@@ -272,14 +306,30 @@ internal class TypedSuggestionWorker(
                 .distinctBy { it.first }.take(MAX_KEYBOARD_SUGGESTIONS)
             val unknownWord = checkDictionaryWord && isUnlistedWord(context.assets, language, prefix)
             main.post {
-                if (generation.get() == request && personal?.generation() == personalGeneration)
+                if (generation.get() == request && personal?.generation() == personalGeneration) {
                     deliver(combined?.map { it.first } ?: formatted, combined?.map { it.second } ?: words,
                         planned?.let { formatted.getOrNull(words.indexOf(it)) }, first != null, unknownWord)
+                    // Never replace typed corrections, selected words or private-field content.
+                    // Baseline is shown immediately; S2 is a second optional publication for an unchanged empty prefix.
+                    if (neuralAllowed && language == "ru" && prefix.isEmpty() && !textContext.lookup &&
+                        textContext.predictionHistory.isNotEmpty()) {
+                        neural.request(textContext.predictionHistory) { proposed ->
+                            if (proposed.isNotEmpty() && generation.get() == request && personal?.generation() == personalGeneration) {
+                                val ranked = (personalNext.map { it.word }.filter(::allowedHere) + proposed.filter(::allowedHere) + words)
+                                    .distinctBy { it.lowercase(Locale.ROOT) }.take(MAX_KEYBOARD_SUGGESTIONS)
+                                if (ranked.isNotEmpty()) {
+                                    val rendered = ranked.map { if (capitals) it.uppercase(Locale.ROOT) else display(it) }
+                                    deliver(rendered, ranked, null, false, false)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         main.post(submit)
     }
 
-    override fun close() { discardBoundary(); cancel(); worker.shutdownNow(); correctionData.close() }
+    override fun close() { discardBoundary(); cancel(); neural.close(); worker.shutdownNow(); correctionData.close() }
 
 }

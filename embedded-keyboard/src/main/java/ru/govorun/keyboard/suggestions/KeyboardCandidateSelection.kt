@@ -183,7 +183,8 @@ internal fun KeyboardService.suggestTypedWord(
             ?.let { if (language == "ru") it else it.copy(history = emptyList()) }
     } else null
     typedSuggestions.request(language, prefix, textContext, type, personalize, filter, capitals, taps, correction,
-        checkDictionaryWord = canAddWord && revise, readLearnedWords = offerVocabulary && canReadLearnedWords(), deliver = ::deliver)
+        checkDictionaryWord = canAddWord && revise, readLearnedWords = offerVocabulary && canReadLearnedWords(),
+        neuralAllowed = !privateMode && !password && !revise && !lookup && !voice.active, deliver = ::deliver)
 }
 
 internal fun KeyboardService.shiftCaseCandidate(): String? {

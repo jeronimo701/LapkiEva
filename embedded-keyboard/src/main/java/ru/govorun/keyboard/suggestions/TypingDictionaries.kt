@@ -16,7 +16,7 @@ import ru.govorun.keyboard.PersonalDictionary
 internal data class CorrectionData(val lexicon: TypedLexicon?,
     val vocabulary: PersonalVocabulary, val ranker: RussianCorrectionRanker?,
     val hyphens: RussianHyphens?, val cases: RussianCaseCompletions?, val feedback: PersonalTypedWords,
-    val wordEnd: WordBoundaryLexicon?, val initial: InitialOmissions? = null)
+    val wordEnd: WordBoundaryLexicon?, val initial: InitialOmissions? = null, val yo: RussianYoSpellings? = null)
 
 /** Prepare the primary dictionary for a layout before it takes input. Only the worker builds contextual data. */
 internal class TypingDictionaries(private val context: Context, private val worker: Executor,
@@ -73,8 +73,9 @@ internal class TypingDictionaries(private val context: Context, private val work
                 null
             }
         } else null
-        return CorrectionData(TypingCompletionData.get(context.assets, language), vocabulary, null, null, null,
-            feedback, null, initial)
+        val lexicon = TypingCompletionData.get(context.assets, language)
+        val yo = if (language == "ru" && lexicon != null) TypingCompletionData.yoSpellings(context.assets) else null
+        return CorrectionData(lexicon, vocabulary, null, null, null, feedback, null, initial, yo)
     }
 
     fun contextual(language: String): CorrectionData? {

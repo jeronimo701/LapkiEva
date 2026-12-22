@@ -12,7 +12,7 @@ internal class RussianCorrectionRanker(
     bytes: ByteArray,
     internal val conversation: RussianWordContext? = null,
     contextCorrectionBytes: ByteArray? = null,
-    private val standalone: CenteredRuntime? = null,
+    internal val standalone: CenteredRuntime? = null,
     private val missingSpace: MissingSpaceLexicon? = null,
     private val rescue: StandaloneConsensusRescue? = null,
     private val boundaryAbstention: BoundaryAbstention? = null,
@@ -21,6 +21,7 @@ internal class RussianCorrectionRanker(
     private val literalPreservation: LiteralPreservation? = null,
     private val literalForms: RussianLiteralForms? = null,
     private val placeSpellings: RussianPlaceSpellings? = null,
+    shortUsage: RussianShortUsage? = null,
 ) {
     private val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     internal val threshold: Float
@@ -35,6 +36,7 @@ internal class RussianCorrectionRanker(
     private val tapCandidates: RussianTapCandidates
     internal val boundaries: RussianBoundaryRecovery
     internal val shortTaps: RussianShortTapCorrection
+    internal val shortNeighbors = if (shortUsage != null && literalForms != null) RussianShortNeighbors(this, shortUsage, literalForms) else null
     private val shortContext: RussianContextCorrection?
     private val unknownWords = RussianUnknownWordCorrection(dictionary, context, conversation, standalone, placeSpellings)
 
@@ -89,8 +91,11 @@ internal class RussianCorrectionRanker(
     }
 
     fun unlistedSpelling(raw: String, verifyFragments: Boolean = false, protectPlaces: Boolean = false): Boolean =
+        absentFromLexicon(raw, verifyFragments, protectPlaces) && standalone?.attestedSpelling(raw) == false
+
+    internal fun absentFromLexicon(raw: String, verifyFragments: Boolean, protectPlaces: Boolean): Boolean =
         (!protectPlaces || placeSpellings?.get(raw) == null) && dictionary.contextId(raw) == null && tables.evidence(raw, -1) and 1 == 0 &&
-        literalForms?.protects(raw, verifyFragments) == false && standalone?.attestedSpelling(raw) == false
+        literalForms?.protects(raw, verifyFragments) == false
 
     internal fun negativeFlags(raw: String): Int {
         if (raw.length !in 4..32 || !raw.startsWith("не")) return 0
@@ -160,7 +165,11 @@ internal class RussianCorrectionRanker(
 
     fun replacement(surface: String, history: List<String>, neighbors: List<Char?> = emptyList(),
         recoverEditedTriples: Boolean = true, taps: List<List<TypedLexicon.TapOption>> = emptyList(),
-        rapidPair: Boolean = false, expired: () -> Boolean = { false }): String? {
+        rapidPair: Boolean = false, expired: () -> Boolean = { false }): String? =
+        replacement(surface, history, neighbors, recoverEditedTriples, taps, rapidPair, false, expired)
+
+    fun replacement(surface: String, history: List<String>, neighbors: List<Char?>, recoverEditedTriples: Boolean,
+        taps: List<List<TypedLexicon.TapOption>>, rapidPair: Boolean, rapidRun: Boolean, expired: () -> Boolean): String? {
         val raw = TypedLexicon.key(surface)
         // On a space press the worker may still be ranking. Check a bounded set of measured keys first.
         if (!recoverEditedTriples && raw.length == 3) {
@@ -193,7 +202,7 @@ internal class RussianCorrectionRanker(
         val measured = tapCandidates.threeMeasuredSlips(raw, taps, expired, ::corroboratedSpelling) { nearby.value }
         if (measured != null || expired()) return measured
         return unknownWords.decodeUnknown(raw, history, taps, nearby.value,
-            { alignment -> tapCandidates.alternatives(raw, alignment, expired) }, ::corroboratedSpelling, expired)
+            tapCandidates, ::corroboratedSpelling, rapidRun, expired)
     }
 
     private fun rankedReplacement(surface: String, raw: String, history: List<String>, neighbors: List<Char?>,

@@ -165,6 +165,7 @@ internal fun KeyboardService.createKeyboardInputView(): View {
     surface = KeyboardSurface(this, { key(it) }, ::recognize, ::moveCursor, ::previewDelete, ::finishDelete, ::finishCursor, ::startDeleteRepeat, ::holdShift, canClearAll = { !voice.active }, preferredBoundaryKey = ::preferredKeyAtBoundary,
         englishSpaceBias = ::englishSpaceBias, suppressGlobe = ::suppressGlobeTap,
         lastLetterTapTime = { backspace.lastLetterTap },
+        typedLetterCount = { backspace.typedLetterCount },
         letterPunctuationAction = { key(it, fromLetterPunctuation = true) },
         zonedCursor = ::moveZonedCursor,
         fairyPageScroll = { direction ->

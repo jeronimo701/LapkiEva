@@ -427,6 +427,8 @@ class FairySettings : ComponentActivity() {
         var period by remember { mutableStateOf(LapkiDictationSettings.period(this)) }
         var mask by remember { mutableStateOf(LapkiDictationSettings.mask(this)) }
         var pauseMusic by remember { mutableStateOf(LapkiDictationSettings.pauseMusic(this)) }
+        var microphoneMode by remember { mutableStateOf(LapkiMicMode.stored(LapkiDictationSettings.microphoneMode(this))) }
+        var chooseMicrophone by remember { mutableStateOf(false) }
         var dictionary by remember { mutableStateOf(LapkiDictationSettings.dictionaryEnabled(this)) }
         val prefs = Appearance.prefs(this)
         var translate by remember { mutableStateOf(prefs.getBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.TRANSLATE, true)) }
@@ -438,6 +440,12 @@ class FairySettings : ComponentActivity() {
                 checked = save, onCheckedChange = { save = it; prefs.edit().putBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.NOTE, it).apply() })
         }
         indexedSection("Правила диктовки", anchor, "dictation-options") {
+            SettingsLinkRow(title = "Микрофон: ${microphoneMode.title}", summary = microphoneMode.description,
+                onClick = { chooseMicrophone = true })
+            if (chooseMicrophone) ProductChoiceSheet(title = "Микрофон диктовки", selected = microphoneMode,
+                options = LapkiMicMode.entries, optionLabel = { it.title }, optionDescription = { it.description },
+                onSelected = { microphoneMode = it; LapkiDictationSettings.setMicrophoneMode(this, it.name) },
+                onDismissRequest = { chooseMicrophone = false })
             SettingsSwitchRow(title = getString(R.string.lapki_pause_music),
                 summary = getString(R.string.lapki_pause_music_summary),
                 checked = pauseMusic, onCheckedChange = { pauseMusic = it; LapkiDictationSettings.setPauseMusic(this, it) })

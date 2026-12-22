@@ -46,6 +46,11 @@ import com.product.ui.SettingsSwitchRow
 import com.product.ui.productSettingsPadding
 import kotlin.math.roundToInt
 import ru.govorun.keyboard.suggestions.KEY_AUTO_CORRECT
+import ru.govorun.keyboard.suggestions.KEY_NEURAL_NEXT
+import ru.govorun.keyboard.suggestions.KEY_NEURAL_IDLE
+import ru.govorun.keyboard.suggestions.KEY_NEURAL_IDLE_SECONDS
+import ru.govorun.keyboard.suggestions.NEURAL_IDLE_SECONDS
+import ru.govorun.keyboard.suggestions.neuralIdleSeconds
 import ru.govorun.keyboard.ui.*
 
 class SetupActivity : ComponentActivity() {
@@ -68,7 +73,8 @@ class SetupActivity : ComponentActivity() {
         val portraitHeight: Int, val landscapeHeight: Int, val automaticBottom: Boolean, val manualBottom: Int, val bottomCompression: Int, val font: Int, val weight: Int, val spaceGestures: Boolean, val gestureDelete: Boolean, val autoCaps: Boolean,
         val doubleSpacePeriod: Boolean, val longPressDigits: Boolean, val symbolHints: Boolean,
         val keyPressPreview: Boolean, val sound: Boolean,
-        val suggestions: Boolean, val typedSuggestions: Boolean, val autoCorrect: Boolean,
+        val suggestions: Boolean, val typedSuggestions: Boolean, val autoCorrect: Boolean, val neuralNext: Boolean,
+        val neuralIdle: Boolean, val neuralIdleSeconds: Int,
         val profanity: Boolean, val haze: RecordingHazeOptions,
         val panelGestures: Boolean, val floatingLandscape: Boolean, val emojiKey: Boolean, val inlineAutofill: Boolean,
         val swapCommaAndUtility: Boolean,
@@ -142,7 +148,8 @@ class SetupActivity : ComponentActivity() {
         KeyboardPreferences.keyPressPreviewEnabled(prefs),
         prefs.getBoolean(KeyboardPreferences.SOUND, false),
         prefs.getBoolean(KeyboardPreferences.SUGGESTIONS, true), prefs.getBoolean(KeyboardPreferences.TYPED_SUGGESTIONS, true),
-        prefs.getBoolean(KEY_AUTO_CORRECT, true),
+        prefs.getBoolean(KEY_AUTO_CORRECT, true), prefs.getBoolean(KEY_NEURAL_NEXT, true),
+        prefs.getBoolean(KEY_NEURAL_IDLE, false), neuralIdleSeconds(prefs.getInt(KEY_NEURAL_IDLE_SECONDS, 60)),
         prefs.getBoolean(KeyboardPreferences.PROFANITY, true),
         prefs.recordingHazeOptions(),
         prefs.keyboardPanelGesturesEnabled(),
@@ -532,6 +539,22 @@ class SetupActivity : ComponentActivity() {
                 toggle("Показывать подсказки слов", values.suggestions) { save { putBoolean(KeyboardPreferences.SUGGESTIONS, it) } }
                 divider()
                 toggle("Подсказывать при наборе", values.typedSuggestions) { save { putBoolean(KeyboardPreferences.TYPED_SUGGESTIONS, it) } }
+                divider()
+                toggle("Нейросеть: следующее слово", values.neuralNext, summary = "Локальная русская модель. Работает после пробела, не отправляет текст в сеть. Отключение освобождает модель.") { save { putBoolean(KEY_NEURAL_NEXT, it) } }
+                if (values.neuralNext) {
+                    divider()
+                    toggle("Выгружать нейросеть при простое", values.neuralIdle, summary = "Освобождает модель, даже если клавиатура открыта; следующее слово может появиться медленнее после паузы.") { save { putBoolean(KEY_NEURAL_IDLE, it) } }
+                    if (values.neuralIdle) {
+                        var showIdleChoice by remember { mutableStateOf(false) }
+                        val labels = listOf("15 секунд", "30 секунд", "60 секунд", "2 минуты", "5 минут")
+                        val index = NEURAL_IDLE_SECONDS.indexOf(values.neuralIdleSeconds).coerceAtLeast(0)
+                        divider()
+                        row("Выгружать через: ${labels[index]}") { showIdleChoice = true }
+                        if (showIdleChoice) choices("Время простоя", labels, index, { showIdleChoice = false }) { chosen ->
+                            save { putInt(KEY_NEURAL_IDLE_SECONDS, NEURAL_IDLE_SECONDS[chosen]) }
+                        }
+                    }
+                }
             }
             group("Дополнительно") { sectionRow(Section.PERSONAL, open) }
         }

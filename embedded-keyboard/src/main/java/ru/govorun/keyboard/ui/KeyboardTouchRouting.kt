@@ -106,7 +106,7 @@ private fun KeyboardSurface.routeSingleOrTypingTouch(e: MotionEvent): Boolean {
                 (!swiping || (edgeStart && trace.size == 1)) &&
                 (spaceAbandoned || !spaceTap(key, e.getX(previous), e.getY(previous)))
             val settledLetter = pending && key != null && isLetter(key) &&
-                !movedIntoAnotherLetter(key, e.getX(previous), e.getY(previous))
+                !movedIntoAnotherLetter(key, e.getX(previous), e.getY(previous), e.eventTime)
             val roll = pending && !swiping && !spaceAbandoned && !rejectedSpace &&
                 (key?.value == "Пробел" || settledLetter || hitKey(e.getX(previous), e.getY(previous)) === key)
             val emojiTap = emoji && nextKey != null && emojiPanel.canPin(nextKey.value) &&
@@ -147,13 +147,34 @@ private fun KeyboardSurface.singlePointer(e: MotionEvent, index: Int, action: In
     return try { handleStroke(event) } finally { event.recycle() }
 }
 
-private fun KeyboardSurface.movedIntoAnotherLetter(key: KeyArea, x: Float, y: Float): Boolean {
+private fun KeyboardSurface.movedIntoAnotherLetter(key: KeyArea, x: Float, y: Float, time: Long): Boolean {
     val dx = x - downX
     val dy = y - downY
-    if (hypot(dx, dy) < touchSlop || hypot(dx / key.rect.width(), dy / key.rect.height()) < .72f) return false
+    val timeout = ViewConfiguration.getTapTimeout()
+    val gap = if (russian && !privateField && !edgeStart && lastLetterTapTime() != null)
+        lastLetterReleaseTime?.let { typingDownTime - it } else null
+    val tapRun = gap != null && gap in 0L until timeout.toLong() && time - typingDownTime in 0L until timeout.toLong()
+    if (hypot(dx, dy) < touchSlop || hypot(dx / key.rect.width(), dy / key.rect.height()) < (if (tapRun) 1f else .72f)) return false
     val hitY = if (seamSpace != null && seamLetter != null && y >= letterBottom &&
         y <= letterBottom + key.rect.height() * .4f && abs(dx) >= 2 * abs(dy)) letterBottom - 1f else y
-    return keys.any { it !== key && it.rect.contains(x, hitY) && isLetter(it) }
+    if (keys.none { it !== key && it.rect.contains(x, hitY) && isLetter(it) }) return false
+    if (gap != null && gap >= 0 && acceptsWordSwipes &&
+        KeyboardStrokeIntent.inTapRun(typedLetterCount(), lastLetterTapTime(), typingDownTime, timeout) &&
+        liftingFromTap(key, x, y, time)) {
+        deferredLetterSwipe = true
+        return false
+    }
+    return true
+}
+
+private fun KeyboardSurface.liftingFromTap(key: KeyArea, x: Float, y: Float, time: Long) =
+    KeyboardStrokeIntent.lifting(trace, width, (letterBottom - letterTop).coerceAtLeast(1f), key.rect.width(), key.rect.height(),
+        x - downX, y - downY, time - typingDownTime, ViewConfiguration.getTapTimeout(), touchSlop)
+
+private fun KeyboardSurface.finishDeferredLetterSwipe(e: MotionEvent) {
+    if (!deferredLetterSwipe || swiping || held || movedSpace || edgeStart || spaceAbandoned || !acceptsWordSwipes) return
+    val key = down ?: return
+    if (isLetter(key) && !liftingFromTap(key, e.x, e.y, e.eventTime)) swiping = true
 }
 
 private fun KeyboardSurface.handleStroke(e: MotionEvent): Boolean {
@@ -249,11 +270,12 @@ private fun KeyboardSurface.handleStroke(e: MotionEvent): Boolean {
                 }
             } else if (wordSwipeLayout && isLetter(down)) {
                 val canSwipe = acceptsWordSwipes
-                if (!swiping && movedIntoAnotherLetter(down!!, e.x, e.y)) {
+                if (canSwipe) recordMove(e)
+                if (!swiping && movedIntoAnotherLetter(down!!, e.x, e.y, e.eventTime)) {
                     if (canSwipe) swiping = true else held = true
                     handler.removeCallbacks(alternate)
                 }
-                if (canSwipe) recordMove(e)
+                if (canSwipe && !swiping && hypot(e.x - downX, e.y - downY) >= touchSlop) handler.removeCallbacks(alternate)
             }
             invalidate()
             if (swiping) overlayHost?.invalidate()
@@ -267,6 +289,7 @@ private fun KeyboardSurface.handleStroke(e: MotionEvent): Boolean {
             }
             handler.removeCallbacksAndMessages(null)
             if (pendingDelete && !held) updateDeleteDrag(e.x, e.y)
+            finishDeferredLetterSwipe(e)
             val wordSwipe = swiping
             if (fairyLetterDelete) {
                 fairyLetterDelete = false
@@ -335,6 +358,7 @@ internal fun KeyboardSurface.cancelTouch(keepTrail: Boolean=false, keepReleasedP
     if (keepTrail) handler.postDelayed(expireTrail, SwipeTrail.MAX_FADE_MILLIS)
     else visualTrail.clear()
     down = null; swiping = false; movedSpace = false; held = false
+    deferredLetterSwipe = false
     spaceAbandoned = false; spaceCursorBlocked = false; edgeStart = false
     spaceLanguageSwipeForTouch = false
     pendingDelete = false; deleteDrag.reset()

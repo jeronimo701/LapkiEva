@@ -37,8 +37,8 @@ android {
             ndk { abiFilters += if (providers.gradleProperty("lapkiArm64").orNull == "true")
                 listOf("arm64-v8a") else listOf("arm64-v8a","x86_64") }
         }
-        versionCode = 30
-        versionName = "1.1.12"
+        versionCode = 33
+        versionName = "1.1.15"
         if (providers.gradleProperty("lapkiArm64").orNull == "true") { ndk { abiFilters += "arm64-v8a" } }
     }
     compileOptions {
@@ -47,6 +47,8 @@ android {
     }
     // TypingCompletionData mmap()s .rup assets through AssetManager.openFd.
     androidResources { noCompress += listOf("onnx", "rup") }
+    // The S2 CPU backend loader requires nativeLibraryDir entries, also used by upstream.
+    packaging.jniLibs.useLegacyPackaging = true
     buildFeatures { compose = true }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
