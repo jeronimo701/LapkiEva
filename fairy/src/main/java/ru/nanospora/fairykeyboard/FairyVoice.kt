@@ -11,7 +11,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.inputmethod.EditorInfo
 import ru.govorun.keyboard.*
-import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class FairyVoice(private val service: InputMethodService, private val editor: KeyboardVoiceEditor,
@@ -36,6 +36,7 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     private val link = FairyModelLink(service)
     private val directText = SharedTextEdits(service)
     private var cancelDirectText: (() -> Unit)? = null
+    private val textProgressLease = QwenProgressLease()
     private val notebook = LocalRecordingNote(service)
     private var rememberThisRecording = false
     private var canAttachNote = false
@@ -49,6 +50,12 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     private var generation = 0L
     private var visible = false
     private var capture: Capture? = null
+    private var processingPcm: LongDictationPcm? = null
+    private var chunkDeadline: Runnable? = null
+    private fun closeProcessing() {
+        chunkDeadline?.let(main::removeCallbacks); chunkDeadline = null
+        processingPcm?.let { runCatching { it.close() } }; processingPcm = null
+    }
     private var voiceLease = false
     private fun releaseVoiceLease(){ if(voiceLease){ voiceLease=false; SharedGiga.endVoice() } }
     private var localWarmup: java.util.concurrent.Future<*>? = null
@@ -71,6 +78,7 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         rememberThisRecording = false
         canAttachNote = false
         stopRecorder()
+        closeProcessing()
         cancelDirectText?.invoke(); cancelDirectText = null
         link.cancel()
         localWarmup?.cancel(false); localWarmup = null
@@ -126,6 +134,8 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         this.editor.beginDictationEditSession()
         val idx = ++generation
         val selectedModel = LapkiRnntStore.captureSelection(service)
+        val minutes = LapkiDictationSettings.durationMinutes(service)
+        val chunkSeconds = if (!LapkiRnntStore.localAny(service) && !SharedGiga.hasLocalSpeech(service) && !SharedGiga.providerInstalled(service)) minOf(60,LapkiDictationSettings.debugChunkSeconds(service)) else LapkiDictationSettings.debugChunkSeconds(service)
         val running = Capture(recorder, route)
         capture = running
         rememberThisRecording = false
@@ -134,96 +144,184 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         if (LapkiDictationSettings.pauseMusic(service)) recordingAudioFocus.acquire()
         localWarmup = SharedGiga.prepare(service, selectedModel)
         Thread({
-            val audio = ByteArrayOutputStream()
+            var spool: LongDictationPcm? = null
             val buffer = ByteArray(4096)
             val tracker = LapkiMicTracker(route.expectedId, SystemClock.uptimeMillis())
             var routeFailed = false
+            var captureFailed = false
             var routeShown = route.expectedId == null
+            var segments: List<LongDictationPcm.Segment> = emptyList()
             try {
-                while (!running.finish.get() && audio.size() < 1_920_000) {
+                val audio = LongDictationPcm(service.cacheDir, minutes)
+                spool = audio
+                while (!running.finish.get() && audio.size() < audio.limit()) {
                     val beforeRoute = route.expectedId?.let { route.routeId(recorder) }
-                    val count = recorder.read(buffer, 0, minOf(buffer.size, 1_920_000 - audio.size()))
+                    val count = recorder.read(buffer, 0, minOf(buffer.size, audio.limit() - audio.size()))
                     if (running.finish.get()) {
-                        // Preserve the previous Auto-mode stop behavior; an explicit route
-                        // must prove both sides of the read and cannot retain an uncertain final block.
-                        if (route.expectedId == null && count > 0) audio.write(buffer, 0, count - count % 2)
+                        if (route.expectedId == null && count > 0) audio.append(buffer, count - count % 2)
                         break
                     }
-                    if (count <= 0) { if (route.expectedId != null) routeFailed = true; break }
+                    if (count <= 0) { if (route.expectedId != null) routeFailed = true else captureFailed = true; break }
                     when (tracker.check(beforeRoute, route.expectedId?.let { route.routeId(recorder) }, SystemClock.uptimeMillis())) {
-                        LapkiMicTracker.Step.DISCARD -> continue // No PCM retained until the real input is validated.
+                        LapkiMicTracker.Step.DISCARD -> continue
                         LapkiMicTracker.Step.FAIL -> { routeFailed = true; break }
                         LapkiMicTracker.Step.ACCEPT -> {
                             if (!routeShown) { routeShown = true; main.post {
-                                if (idx == generation && capture === running && !running.finish.get()) state(VoicePhase.LISTENING, "Слушаю… · ${mode.title}")
+                                if (idx == generation && capture === running && !running.finish.get()) state(VoicePhase.LISTENING, "Слушаю: "+mode.title)
                             } }
-                            audio.write(buffer, 0, count - count % 2)
+                            audio.append(buffer, count - count % 2)
                         }
                     }
                 }
-            } catch (_: RuntimeException) {
-                if (!running.finish.get() && route.expectedId != null) routeFailed = true
-            } finally {
+            } catch (_: IOException) { captureFailed = true }
+              catch (_: RuntimeException) {
+                if (!running.finish.get()) {
+                    if (route.expectedId != null) routeFailed = true else captureFailed = true
+                }
+              } finally {
                 runCatching { recorder.stop() }
-                recorder.release()
-                route.close()
+                runCatching { recorder.release() }
+                runCatching { route.close() }
             }
+            val audio = spool
+            if (!routeFailed && !captureFailed && audio != null && audio.size() >= 3200)
+                try { segments = audio.plan(if (selectedModel == "whisper-tiny") minOf(chunkSeconds,30) else chunkSeconds) } catch (_: IOException) { captureFailed = true }
             main.post {
-                if (idx != generation || !visible) return@post
+                if (idx != generation || !visible) { runCatching { audio?.close() }; return@post }
                 if (capture === running) {
                     capture = null
                     recordingAudioFocus.release()
                 }
-                if (routeFailed) {
+                if (routeFailed || captureFailed || audio == null || segments.isEmpty() || !this.editor.isRecordingEditor(editor)) {
+                    runCatching { audio?.close() }
                     rememberThisRecording = false; canAttachNote = false
                     localWarmup?.cancel(false); localWarmup = null
-                    state(VoicePhase.READY, "Маршрут микрофона изменился или недоступен: ${mode.title}. Запись отменена")
+                    state(VoicePhase.READY, when {
+                        routeFailed -> "Микрофон изменился или недоступен: "+mode.title+". Запись отменена"
+                        captureFailed -> "Запись прервана микрофоном или хранилищем"
+                        else -> "Запись слишком короткая"
+                    })
                     return@post
                 }
-                val pcm = audio.toByteArray()
+                processingPcm = audio
                 val saveNote = rememberThisRecording
                 rememberThisRecording = false
                 canAttachNote = false
-                if (pcm.size < 3200 || !this.editor.isRecordingEditor(editor)) {
-                    state(VoicePhase.READY, "Запись слишком короткая"); return@post
-                }
-                state(VoicePhase.PROCESSING, "Распознаю…")
-                var resolved = false
-                val deadline = Runnable {
-                    if (!resolved && idx == generation && visible) {
-                        resolved = true
-                        localDecode?.cancel(false)
-                        if (LapkiRnntStore.isRnnt(selectedModel)) {
-                            LapkiRnntStore.selectIt(service,false)
-                            if (selectedModel == LapkiRnntStore.NORMAL) LapkiRnntStore.selectNormal(service,false)
-                            state(VoicePhase.READY, "RNNT: превышено время распознавания")
-                            if (saveNote) saveRecording(idx, pcm, "")
-                        } else if (this.editor.isRecordingEditor(editor)) fallback(editor, idx, pcm, saveNote)
-                        else state(VoicePhase.READY, "Готово")
-                    }
-                }
-                main.postDelayed(deadline, if (LapkiRnntStore.isRnnt(selectedModel)) 90_000 else if (FairyModelLink.available(service)) 20_000 else 45_000)
-                localDecode = SharedGiga.recognize(service, selectedModel, pcm) { local, warning ->
-                    main.removeCallbacks(deadline)
-                    if (!resolved && idx == generation && visible) {
-                        resolved = true
-                        if (!this.editor.isRecordingEditor(editor)) state(VoicePhase.READY, "Готово")
-                        else if (local == null) fallback(editor, idx, pcm, saveNote)
-                        else if (local.isBlank()) {
-                            state(VoicePhase.READY, "Речь не распознана")
-                            if (saveNote) saveRecording(idx, pcm, "")
-                        }
-                        else {
-                            val text = LapkiDictationSettings.transcript(service, local)
-                            if (text.isNotEmpty()) insert(editor, text, DictationInsertionKind.FINAL)
-                            state(VoicePhase.READY, "Готово")
-                            if (saveNote) saveRecording(idx, pcm, text)
-                        }
-                        if (warning != null) this.editor.showDictationNotice(warning)
-                    }
-                }
+                val effectiveSeconds = if (selectedModel == "whisper-tiny") minOf(chunkSeconds,30) else chunkSeconds
+                processChunks(editor, idx, selectedModel, audio, segments, effectiveSeconds, saveNote)
             }
         }, "FairyMic").start()
+    }
+    /** One in-flight bounded chunk; only one FINAL commit after all chunks succeed. */
+    private fun processChunks(editorId: Long, idx: Long, selectedModel: String,
+        audio: LongDictationPcm, initialChunks: List<LongDictationPcm.Segment>, initialSeconds: Int, saveNote: Boolean) {
+        var chunks = LongDictationPcm.work(initialChunks, initialSeconds).toMutableList()
+        var smallestFallback = initialSeconds
+        var refinements = 0
+        val all = StringBuilder()
+        var warned: String? = null
+        var legacy = false
+        var activeModel = selectedModel
+        fun valid() = idx == generation && visible && processingPcm === audio && this.editor.isRecordingEditor(editorId)
+        fun finish(label: String, successful: Boolean) {
+            if (processingPcm !== audio) return
+            val eligible = valid()
+            val text = if (successful && eligible) LapkiDictationSettings.transcript(service, all.toString()) else ""
+            val note = if (saveNote && eligible && audio.size() <= LongDictationPcm.NOTE_LIMIT) runCatching { audio.note() }.getOrNull() else null
+            val tooLong = saveNote && eligible && successful && audio.size() > LongDictationPcm.NOTE_LIMIT
+            val recovered = !successful && eligible && all.isNotBlank()
+            if (recovered) RecoveryText.keep(all.toString())
+            closeProcessing()
+            localDecode = null
+            if (text.isNotEmpty()) insert(editorId, text, DictationInsertionKind.FINAL)
+            state(VoicePhase.READY, when {
+                recovered -> "Ошибка распознавания; доступен восстановленный фрагмент"
+                successful && text.isEmpty() -> "Речь не распознана"
+                else -> label
+            })
+            if (note != null) saveRecording(idx, note, text)
+            if (eligible && !successful) {
+                this.editor.showDictationNotice(if (recovered)
+                    "Запись распознана не полностью. Готовый текст сохранён в возврате; неполный текст не вставлен."
+                    else warned ?: label)
+            } else if (eligible && successful) {
+                val notices = listOfNotNull(
+                    if (tooLong) "Память Евы принимает аудио до 1 мин." else null,
+                    if (smallestFallback < initialSeconds) "Часть уменьшена до "+smallestFallback+" сек; вся запись распознана." else null,
+                    warned
+                )
+                if (notices.isNotEmpty()) this.editor.showDictationNotice(notices.joinToString(" "))
+            }
+        }
+        fun next(i: Int) {
+            if (!valid()) { finish("Готово", false); return }
+            if (i == chunks.size) { finish("Готово", true); return }
+            state(VoicePhase.PROCESSING, "Распознаю: "+(i+1)+"/"+chunks.size)
+            val item = chunks[i]
+            val pcm = try { audio.read(item.segment()) } catch (_: IOException) { finish("Ошибка чтения записи", false); return }
+            var done = false
+            fun deliver(text: String?) {
+                if (done || processingPcm !== audio) return
+                done = true
+                chunkDeadline?.let(main::removeCallbacks); chunkDeadline = null
+                if (!valid()) { finish("Готово", false); return }
+                if (text == null) { finish("Не удалось распознать всю запись", false); return }
+                LongDictationPcm.join(all, text)
+                next(i + 1)
+            }
+            fun viaLegacy() {
+                if (done || !valid()) { deliver(null); return }
+                if (pcm.size > LongDictationPcm.NOTE_LIMIT) {
+                    if (i != 0) { deliver(null); return }
+                    // Legacy protocol accepts no more than one minute. Restart segmentation
+                    // before any recognized part was accepted; no partial insertion or truncation.
+                    chunks = try { LongDictationPcm.work(audio.plan(60),60).toMutableList() } catch (_: IOException) { deliver(null); return }
+                    done = true
+                    legacy = true
+                    smallestFallback = minOf(smallestFallback,60)
+                    next(0)
+                    return
+                }
+                legacy = true
+                val request = link.start(FairyModelLink.AUDIO, null, null, pcm) { status, result ->
+                    deliver(if (status == "ok") result.orEmpty() else null)
+                }
+                if (request == null) deliver(null)
+            }
+            if (legacy) { viaLegacy(); return }
+            val deadline = Runnable {
+                if (done || processingPcm !== audio) return@Runnable
+                if (!valid()) { deliver(null); return@Runnable }
+                localDecode?.cancel(false)
+                warned = "Превышено время распознавания части "+(i+1)+"/"+chunks.size
+                deliver(null)
+            }
+            chunkDeadline = deadline
+            main.postDelayed(deadline, LongDictationPcm.deadlineMs(LapkiRnntStore.isRnnt(activeModel),pcm.size))
+            localDecode = SharedGiga.recognize(service, activeModel, pcm) { local, warning, retrySmaller ->
+                if (!done && valid()) {
+                    chunkDeadline?.let(main::removeCallbacks); chunkDeadline = null
+                    if (local == null && retrySmaller && refinements < 128) {
+                        val smaller = try { audio.smaller(item) } catch (_: IOException) { emptyList() }
+                        if (smaller.isNotEmpty()) {
+                            refinements++
+                            smallestFallback = minOf(smallestFallback,smaller.first().ceiling())
+                            // Same failed span only; all previous transcript parts remain untouched.
+                            chunks.removeAt(i); chunks.addAll(i,smaller)
+                            done = true
+                            localDecode = null
+                            next(i)
+                            return@recognize
+                        }
+                    }
+                    if (warning != null) warned = warning
+                    if (LapkiRnntStore.isRnnt(activeModel) && local != null) activeModel = LapkiRnntStore.captureSelection(service)
+                    if (local == null && !retrySmaller && i == 0 && !(SharedGiga.useLocalSpeech(service) && SharedGiga.hasLocalSpeech(service))) viaLegacy()
+                    else deliver(local)
+                } else if (!done && processingPcm === audio) deliver(null)
+            }
+        }
+        next(0)
     }
     private fun saveRecording(idx: Long, pcm: ByteArray, text: String) {
         // Final dictation insertion clears the captured editor token. Notice only in the same still-visible field.
@@ -231,31 +329,6 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         notebook.save(pcm, text) { success ->
             if (idx == generation && visible && connection != null && service.currentInputConnection === connection)
                 editor.showDictationNotice(if (success) "Аудио сохранено в Памяти Евы" else "Не удалось сохранить аудио в Память Евы")
-        }
-    }
-    private fun fallback(editorId: Long, idx: Long, pcm: ByteArray, saveNote: Boolean) {
-        if (SharedGiga.useLocalSpeech(service) && SharedGiga.hasLocalSpeech(service)) {
-            state(VoicePhase.READY, "Не удалось распознать речь локальной моделью")
-            if (saveNote) saveRecording(idx, pcm, "")
-            return
-        }
-        val request = link.start(FairyModelLink.AUDIO, null, null, pcm) { status, result ->
-            if (idx == generation && visible) {
-                if (!editor.isRecordingEditor(editorId)) {
-                    state(VoicePhase.READY, "Готово")
-                    return@start
-                }
-                val transcript = if (status == "ok") LapkiDictationSettings.transcript(service, result.orEmpty()) else ""
-                if (status == "ok" && transcript.isNotEmpty() && editor.isRecordingEditor(editorId)) {
-                    insert(editorId, transcript, DictationInsertionKind.FINAL)
-                    state(VoicePhase.READY, "Готово")
-                } else state(VoicePhase.READY, if (status == "unavailable") "Модель в Тени недоступна" else "Не удалось распознать")
-                if (saveNote) saveRecording(idx, pcm, transcript)
-            }
-        }
-        if (request == null) {
-            state(VoicePhase.READY, "Скачай модель речи в Мешочке или подключи Тень Евы")
-            if (saveNote) saveRecording(idx, pcm, "")
         }
     }
     override fun stop(improve: Boolean) {
@@ -278,12 +351,18 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     override fun checkImprovement(style: String?, reply: (String?) -> Unit): (() -> Unit)? {
         if (!visible || active) { reply("Смена стиля сейчас недоступна"); return null }
         if (style == "CUSTOM") { reply(null); return null }
-        if (!SharedTextEdits.supported()) return checkFairyModel(reply)
+        val customPrompt = style?.let { QwenCustomStyles.promptOverride(service, it) }
+        val directRequired = customPrompt != null
+        val customUnavailable = "Для своего промпта нужна модель Qwen 2B из Мешочка."
+        if (!SharedTextEdits.supported()) {
+            if (directRequired) { reply(customUnavailable); return null }
+            return checkFairyModel(reply)
+        }
         val epoch = generation
         var fallback: (() -> Unit)? = null
         val direct = directText.check { ready ->
             if (visible && !active && generation == epoch) {
-                if (ready) reply(null) else fallback = checkFairyModel(reply)
+                if (ready) reply(null) else if (directRequired) reply(customUnavailable) else fallback = checkFairyModel(reply)
             }
         }
         return { direct(); fallback?.invoke() }
@@ -308,7 +387,11 @@ internal class FairyVoice(private val service: InputMethodService, private val e
 
     override fun improve(text: String, editor: EditorInfo, style: String?,
         completed: (TextImprovementResult) -> Boolean): (() -> Unit)? {
-        if (!visible || active || text.isBlank() || text.length > 540) return null
+        if (!visible || active || text.isBlank()) return null
+        if (text.length > LlmEditChunks.MAX_TOTAL) {
+            completed(TextImprovementResult(TextImprovementStatus.TOO_LONG))
+            return null
+        }
         val option = if (style == null || style == KeyboardEditStyle.MINIMAL) "GRAMMAR" else style
         if (option == "CUSTOM") {
             val commands = LapkiDictationSettings.personalRules(service)
@@ -325,23 +408,148 @@ internal class FairyVoice(private val service: InputMethodService, private val e
             return { main.removeCallbacks(commit) }
         }
         val epoch = generation
+        val customPrompt = QwenCustomStyles.promptOverride(service, option)
+        val owner = textProgressLease.begin()
         val connection = service.currentInputConnection
-        fun eligible() = visible && !active && generation == epoch &&
+        fun eligible() = visible && !active && generation == epoch && textProgressLease.owns(owner) &&
             connection != null && service.currentInputConnection === connection
-        val guarded: (TextImprovementResult) -> Boolean = { result -> eligible() && completed(result) }
-        if (!SharedTextEdits.supported()) return improveViaFairy(text, option, guarded)
+        fun progress(index: Int, total: Int) {
+            if (eligible()) this.editor.updateTextEditProgress(index, total)
+        }
+        fun clearProgress() {
+            if (textProgressLease.end(owner)) {
+                cancelDirectText = null
+                this.editor.updateTextEditProgress(0, 0)
+            }
+        }
+        val guarded: (TextImprovementResult) -> Boolean = { result ->
+            try {
+                // The signed legacy service owns its prompts; verify its short rewrite locally as well.
+                val checked = if (result.status == TextImprovementStatus.OK && !result.needsPreview) {
+                    val value = LlmEditPolicy.validate(text, result.text, option)
+                    when {
+                        value == null -> TextImprovementResult(TextImprovementStatus.FAILED)
+                        value == text.trim() -> TextImprovementResult(TextImprovementStatus.UNCHANGED)
+                        else -> TextImprovementResult(TextImprovementStatus.OK, value, needsPreview = true)
+                    }
+                } else result
+                eligible() && completed(checked)
+            } finally { clearProgress() }
+        }
+        if (LlmEditChunks.requiresBatch(text))
+            return improveChunks(text, option, customPrompt, ::eligible, ::progress, ::clearProgress, guarded)
+        progress(1, 1)
+        if (!SharedTextEdits.supported()) {
+            if (customPrompt != null) { guarded(TextImprovementResult(TextImprovementStatus.UNAVAILABLE)); return null }
+            val remote = improveViaFairy(text, option, guarded)
+            if (remote == null) { clearProgress(); return null }
+            val cancel = { remote(); clearProgress() }
+            cancelDirectText = cancel
+            return cancel
+        }
         var fallback: (() -> Unit)? = null
-        val direct = directText.run(text, option) { result ->
+        val direct = directText.run(text, option, customPrompt) { result ->
             if (eligible()) {
                 if (result != null) guarded(result)
                 else {
-                    fallback = improveViaFairy(text, option, guarded)
+                    fallback = if (customPrompt == null) improveViaFairy(text, option, guarded) else null
                     if (fallback == null) guarded(TextImprovementResult(TextImprovementStatus.UNAVAILABLE))
                 }
             }
         }
-        val cancel = { direct(); fallback?.invoke(); Unit }
+        val cancel = { direct(); fallback?.invoke(); clearProgress() }
         cancelDirectText = cancel
+        return cancel
+    }
+
+
+    /** One UI transaction for all chunks. The signed legacy service is called serially. */
+    private fun improveChunks(text: String, option: String, customPrompt: String?, eligible: () -> Boolean,
+                              updateProgress: (Int, Int) -> Unit, clearProgress: () -> Unit,
+                              completed: (TextImprovementResult) -> Boolean): (() -> Unit)? {
+        val parts = LlmEditChunks.split(text)
+        if (parts == null) {
+            completed(TextImprovementResult(TextImprovementStatus.TOO_LONG))
+            return null
+        }
+        var cancelled = false
+        var finished = false
+        var cancelPart: (() -> Unit)? = null
+        val total = parts.count { it.process() }
+        fun live() = !cancelled && !finished && eligible()
+        fun progress(index: Int) {
+            if (live()) updateProgress(index, total)
+        }
+        fun finish(result: LlmEditChunks.Result) {
+            if (!live()) return
+            finished = true
+            cancelPart = null
+            cancelDirectText = null
+            val translation = option == "RU_TO_EN" || option == "EN_TO_RU"
+            val warning = if (result.failures() > 0 || result.protectedParts() > 0) {
+                val action = if (translation) "Переведено" else "Обработано"
+                (if (total > 0) action + " " + (total - result.failures()) + "/" + total + ". "
+                 else "Нет текста для обработки. ") +
+                    if (result.protectedParts() > 0) "Исходных фрагментов: " + (result.failures() + result.protectedParts()) + "."
+                    else "Неудачные части сохранены в исходном виде."
+            } else null
+            val status = when {
+                result.text() != text -> TextImprovementStatus.OK
+                result.failures() > 0 -> TextImprovementStatus.FAILED
+                else -> TextImprovementStatus.UNCHANGED
+            }
+            if (status != TextImprovementStatus.OK && warning != null) editor.showDictationNotice(warning)
+            completed(TextImprovementResult(status, result.text(), needsPreview = true, previewNotice = warning))
+        }
+        val assembly = LlmEditChunks.Assembly(text, parts)
+        var at = 0
+        var calls = 0
+        lateinit var next: Runnable
+        next = Runnable {
+            if (!live()) return@Runnable
+            while (at < parts.size && !parts[at].process()) assembly.append(parts[at++], null)
+            if (at == parts.size) {
+                finish(assembly.finish())
+                return@Runnable
+            }
+            val part = parts[at++]
+            progress(++calls)
+            val handle = improveViaFairy(part.core(), option) callback@{ response ->
+                if (!live()) return@callback false
+                cancelPart = null
+                val validated = when (response.status) {
+                    TextImprovementStatus.OK -> LlmEditPolicy.validate(part.core(), response.text, option)
+                    TextImprovementStatus.UNCHANGED -> part.core()
+                    else -> null
+                }
+                assembly.append(part, validated)
+                if (response.status == TextImprovementStatus.UNAVAILABLE) finish(assembly.preserveRest())
+                else main.post(next)
+                true
+            }
+            if (handle == null) {
+                assembly.append(part, null)
+                finish(assembly.preserveRest())
+            } else cancelPart = handle
+        }
+        val cancel = {
+            cancelled = true
+            main.removeCallbacks(next)
+            cancelPart?.invoke()
+            cancelPart = null
+            clearProgress()
+        }
+        cancelDirectText = cancel
+        if (total > 0) progress(1)
+        if (total == 0) main.post(next)
+        else if (SharedTextEdits.supported()) {
+            cancelPart = directText.runChunks(text, parts, option, customPrompt, ::progress) { result ->
+                if (live()) {
+                    cancelPart = null
+                    if (result == null && customPrompt == null) main.post(next) else finish(result ?: assembly.preserveRest())
+                }
+            }
+        } else if (customPrompt == null) main.post(next) else finish(assembly.preserveRest())
         return cancel
     }
 

@@ -123,7 +123,12 @@ internal fun KeyboardService.suggestTypedWord(
     val allCharacters = type and android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0 &&
         prefs.getBoolean(KeyboardPreferences.CAPITALS, true)
     val capitals = capsLock || allCharacters || (prefix.length > 1 && prefix.all(Char::isUpperCase))
-    val canAddWord = accepted == null && selection != null && selection.first == selection.second &&
+    val rawEvidence = if (!revise && !textContext.lookup && (typedCorrectionEnabled() || accidentalShiftEnabled()))
+        backspace.typedEvidence(ic)?.takeIf { it.word == prefix } else null
+    val normalizedEvidence = rawEvidence?.let { normalizeAccidentalShift(it, ic, around) }
+    val rankPrefix = normalizedEvidence?.word ?: prefix
+    val normalizedShift = rankPrefix != prefix
+    val canAddWord = accepted == null && !normalizedShift && selection != null && selection.first == selection.second &&
         canUseSystemDictionary() && !textContext.lookup && isDictionaryWord(language, prefix)
     fun deliver(formatted: List<String>, words: List<String>, recommendation: String?, completionFirst: Boolean,
         unknownWord: Boolean) {
@@ -148,11 +153,21 @@ internal fun KeyboardService.suggestTypedWord(
             // Retain the user's exact spelling and the order of contextual alternatives.
             if (original in displayed) displayed
             else displayed.toMutableList().apply {
-                add(if ((completionFirst || system.isNotEmpty()) && isNotEmpty()) 1 else 0, original)
+                if (normalizedShift) add(original) else add(if ((completionFirst || system.isNotEmpty()) && isNotEmpty()) 1 else 0, original)
             }.take(MAX_KEYBOARD_SUGGESTIONS)
         } ?: displayed
-        val visible = if (originalBeforeCorrection == null) withOriginal else
-            (listOf(originalBeforeCorrection) + withOriginal.filterNot { it == originalBeforeCorrection }).take(MAX_KEYBOARD_SUGGESTIONS)
+        val withNormalized = if (!normalizedShift) withOriginal else {
+            // The correction/ranking path has already consumed normalized evidence.
+            // Preserve its best candidate before the explicit raw spelling.
+            // Promote the ordinary ranker's recommended correction; do not promote the raw Shift typo again.
+            val ranked = (listOfNotNull(recommendation) + withOriginal.filterNot { it == prefix } +
+                listOfNotNull(rankPrefix.takeIf { !KeyboardLearning.ignored(this, it) && suggestionFilter.visible(it, filter) }))
+                .filterNot { it == prefix }.distinctBy { it.lowercase(Locale.ROOT) }
+            val literal = prefix.takeIf { original == prefix && !KeyboardLearning.ignored(this, it) }
+            ranked.take(MAX_KEYBOARD_SUGGESTIONS - if (literal != null) 1 else 0) + listOfNotNull(literal)
+        }
+        val visible = if (originalBeforeCorrection == null) withNormalized else
+            (listOf(originalBeforeCorrection) + withNormalized.filterNot { it == originalBeforeCorrection }).take(MAX_KEYBOARD_SUGGESTIONS)
         val continuation = textContext.personalHistory.takeIf {
             it.isNotEmpty() && textContext.allowsPersonalContinuations && personalize && learningAllowed()
         }?.let { ContinuationChoice(it, PersonalDictionary.profile(this).continuations.generation()) }
@@ -178,11 +193,9 @@ internal fun KeyboardService.suggestTypedWord(
         refreshBar()
     }
     val taps = if (!privateMode && !revise) backspace.tapEvidence(ic, prefix) else emptyList()
-    val correction = if (!revise && !textContext.lookup && typedCorrectionEnabled()) {
-        backspace.typedEvidence(ic)?.takeIf { it.word == prefix }
-            ?.let { if (language == "ru") it else it.copy(history = emptyList()) }
-    } else null
-    typedSuggestions.request(language, prefix, textContext, type, personalize, filter, capitals, taps, correction,
+    val correction = if (typedCorrectionEnabled()) normalizedEvidence
+        ?.let { if (language == "ru") it else it.copy(history = emptyList()) } else null
+    typedSuggestions.request(language, rankPrefix, textContext, type, personalize, filter, capitals, taps, correction,
         checkDictionaryWord = canAddWord && revise, readLearnedWords = offerVocabulary && canReadLearnedWords(),
         neuralAllowed = !privateMode && !password && !revise && !lookup && !voice.active, deliver = ::deliver)
 }

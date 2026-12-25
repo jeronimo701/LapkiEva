@@ -174,7 +174,7 @@ internal fun KeyboardService.createKeyboardInputView(): View {
                 ru.govorun.keyboard.EditorOps.sendEditingKey(connection, key)
             }
         })
-        .apply { overlayHost = root }
+        .apply { overlayHost = root; kaomojiAction = ::insertKaomoji }
     surface.russian=Appearance.prefs(this).getString("language","ru")!="en"
     root.addView(surface)
     lowerTools = LowerToolsRow(this).also { root.addView(it, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)) }

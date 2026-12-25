@@ -30,6 +30,10 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
     }
 
     private val catalog by lazy { KeyboardEmojiCatalog.load(context.assets) }
+    private val kaomoji by lazy { KeyboardKaomojiCatalog.load(context.assets) }
+    private val collapsedKaomojiGroups = mutableSetOf<Int>()
+    private var kaomojiOffset = 0f
+    private val kaomojiVisible get() = !searching && active == KAOMOJI
     private val searchableEmoji by lazy { catalog.byText.keys.toList() }
     private val search by lazy { KeyboardEmojiSearch(context.assets) }
     private val prefs = KeyboardEmojiPreferences(context)
@@ -62,12 +66,14 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
     var gridOffset: Float
         get() = when {
             searching -> searchOffset
+            kaomojiVisible -> kaomojiOffset
             active == FAVORITES -> pinnedOffset
             else -> listOffset
         }
         private set(value) {
             when {
                 searching -> searchOffset = value
+                kaomojiVisible -> kaomojiOffset = value
                 active == FAVORITES -> pinnedOffset = value
                 else -> listOffset = value
             }
@@ -100,6 +106,8 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
         searching = false
         recentsOpen = historyAllowed && prefs.showRecents && prefs.recentsExpanded
         pinnedOffset = 0f
+        kaomojiOffset = 0f
+        collapsedKaomojiGroups.clear()
         query = ""
         results = emptyList()
         tabOffset = 0f
@@ -127,6 +135,7 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
                 val items = supported(collection.items).pinsFirst(pins)
                 if (items.isNotEmpty()) add(Section(collection.id, collection.title, collection.icon(catalog), items, custom = true))
             }
+            add(Section(KAOMOJI, "Каомодзи", R.drawable.ic_emoji_letters, emptyList()))
             for (category in EmojiCategory.entries) {
                 if (category.id !in hidden) {
                     val items = catalog.categoryItems(category).pinsFirst(pins)
@@ -179,7 +188,7 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
             controls += cell("⌫", width - actionWidth, footer, width, height)
         }
         if (searching) layoutResults() else {
-            layoutGrid(drag)
+            if (kaomojiVisible) layoutKaomoji() else layoutGrid(drag)
             layoutTabs()
         }
         for (cells in listOf(tabCells, gridCells, controls)) keys.addAll(cells.map { it.key })
@@ -191,7 +200,7 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
         val columns = columns()
         val cellWidth = width / columns
         val visible = if (personalTab) sections.filter { it.id == FAVORITES || recentsOpen && it.id == RECENT }
-            else categorySections()
+            else categorySections().filterNot { it.id == KAOMOJI }
         var contentHeight = 0f
         fun rows(section: Section) = (section.items.size + columns - 1) / columns
         val offsets = visible.associate { section ->
@@ -226,6 +235,21 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
                     clipped(item, x, y, x + cellWidth, y + row, grid, section.id, section.items[index])?.let(gridCells::add)
                 }
             }
+        }
+    }
+    private fun layoutKaomoji() {
+        requestedSection = null
+        val headerHeight = maxOf(28 * unit, 30 * cellUnit)
+        val rowHeight = maxOf(34 * unit, size.rowHeight * cellUnit)
+        val result = KaomojiAccordionLayout.layout(kaomoji.groups.map { it.items.size }.toIntArray(),
+            collapsedKaomojiGroups, grid.width(), grid.height(), headerHeight, rowHeight, kaomojiOffset)
+        gridLimit = result.limit
+        kaomojiOffset = result.offset
+        for (entry in result.cells) {
+            val value = if (entry.item < 0) KAOMOJI_GROUP + entry.group
+                else KAOMOJI_ITEM + kaomoji.groups[entry.group].items[entry.item].index
+            clipped(value, grid.left + entry.left, grid.top + entry.top,
+                grid.left + entry.right, grid.top + entry.bottom, grid)?.let(gridCells::add)
         }
     }
     private fun categorySections() = sections.filterNot { it.id == FAVORITES || it.id == RECENT }
@@ -289,12 +313,16 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
                 val selected = isSelected(key.value)
                 if (key === down) keyFill(canvas, face, p.pressed)
                 val section = sections.first { TAB + it.id == key.value }
-                icons.draw(canvas, section.icon, face, if (selected) p.text else p.muted, 22 * unit)
+                if (section.id == KAOMOJI) {
+                    paint.typeface = Typeface.DEFAULT
+                    paint.textSize = 10 * unit
+                    label(canvas, "(^_^)", face.centerX(), face.centerY(), if (selected) p.text else p.muted)
+                } else icons.draw(canvas, section.icon, face, if (selected) p.text else p.muted, 22 * unit)
             }
             if (tabCells.isNotEmpty()) categoryMarker.draw(canvas, paint, tabStrip, tabOffset, unit, p.muted)
             canvas.restore()
         }
-        drawGrid(canvas, p, down, gradient, drag)
+        if (kaomojiVisible) drawKaomojiGrid(canvas, p, down) else drawGrid(canvas, p, down, gradient, drag)
         canvas.restore()
     }
 
@@ -322,6 +350,38 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
         }
     }
 
+    private fun kaomojiTextSize(category: Boolean): Float = (when (size) {
+        EmojiSize.SMALL -> if (category) 12 else 14
+        EmojiSize.MEDIUM -> if (category) 14 else 17
+        EmojiSize.LARGE -> if (category) 16 else 20
+    }) * cellUnit
+    private fun drawKaomojiGrid(canvas: Canvas, p: Palette, down: KeyArea?) {
+        val save = canvas.save()
+        canvas.clipRect(grid)
+        paint.typeface = Typeface.DEFAULT
+        for (cell in gridCells) {
+            val key = cell.key
+            val face = cell.face
+            val text = kaomojiLabel(key.value) ?: continue
+            val category = key.value.startsWith(KAOMOJI_GROUP)
+            if (category || key === down) keyFill(canvas, face, if (key === down) p.pressed else p.special)
+            paint.textSize = kaomojiTextSize(category)
+            val room = (face.width() - (if (category) 14 else 4) * unit).coerceAtLeast(1f)
+            val height = (face.height() - 4 * unit).coerceAtLeast(1f)
+            val line = paint.fontSpacing
+            val plan = KaomojiAccordionLayout.fit(text, room, height, line) { paint.measureText(it) }
+            paint.textSize *= plan.scale
+            val clipped = canvas.save()
+            canvas.clipRect(face.left + unit, face.top, face.right - unit, face.bottom)
+            val pitch = line * plan.scale
+            for ((index, shown) in plan.lines.withIndex()) {
+                val y = face.centerY() + (index - (plan.lines.size - 1) / 2f) * pitch
+                label(canvas, shown, face.centerX(), y, p.text)
+            }
+            canvas.restoreToCount(clipped)
+        }
+        canvas.restoreToCount(save)
+    }
     private fun drawGrid(canvas: Canvas, p: Palette, down: KeyArea?, gradient: Boolean, drag: EmojiDrag?) {
         val fade = gridOffset < gridLimit && grid.height() > 0
         val layer = if (fade && gradient) canvas.saveLayer(grid, null) else canvas.save()
@@ -362,7 +422,16 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
 
     fun isTab(value: String) = value.startsWith(TAB)
     fun isSelected(value: String) = if (value == RECENT_TAB) personalTab && recentsOpen else value == TAB + active
+    fun kaomojiText(value: String): String? = if (kaomojiVisible && value.startsWith(KAOMOJI_ITEM))
+        value.removePrefix(KAOMOJI_ITEM).toIntOrNull()?.let { kaomoji.items.getOrNull(it)?.text } else null
+    private fun kaomojiLabel(value: String): String? = when {
+        value.startsWith(KAOMOJI_GROUP) -> value.removePrefix(KAOMOJI_GROUP).toIntOrNull()?.let { index ->
+            kaomoji.groups.getOrNull(index)?.let { (if (index in collapsedKaomojiGroups) "▸  " else "▾  ") + "${it.title} (${it.items.size})" }
+        }
+        else -> kaomojiText(value)
+    }
     fun description(value: String) = when {
+        kaomojiVisible && kaomojiLabel(value) != null -> kaomojiLabel(value)!!
         value == FAVORITES_TAB && showPinHint -> "Закреплённые. $EMOJI_PIN_HINT"
         isTab(value) -> sections.firstOrNull { TAB + it.id == value }?.title ?: value
         value == SEARCH -> if (query.isEmpty()) "Поиск эмодзи" else "Поиск эмодзи, $query"
@@ -400,6 +469,13 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
     }
 
     fun select(value: String, russian: Boolean): Boolean = when {
+        kaomojiVisible && value.startsWith(KAOMOJI_GROUP) -> {
+            val index = value.removePrefix(KAOMOJI_GROUP).toIntOrNull()
+            if (index != null && index in kaomoji.groups.indices) {
+                if (!collapsedKaomojiGroups.add(index)) collapsedKaomojiGroups.remove(index)
+            }
+            true
+        }
         value == RECENT_TAB -> {
             if (showRecents) {
                 val expand = !personalTab || !recentsOpen
@@ -471,18 +547,21 @@ internal class KeyboardEmojiPanel(private val context: Context, invalidateFrame:
     fun canScroll(value: String, direction: Int) = when {
         isTab(value) && value != FAVORITES_TAB && value != RECENT_TAB ->
             if (direction > 0) tabOffset < tabLimit else tabOffset > 0
-        canPin(value) || isSelected(value) -> if (direction > 0) gridOffset < gridLimit else gridOffset > 0
+        canPin(value) || isSelected(value) || kaomojiVisible && kaomojiLabel(value) != null -> if (direction > 0) gridOffset < gridLimit else gridOffset > 0
         else -> false
     }
     fun scroll(value: String, direction: Int) = when {
         isTab(value) && value != FAVORITES_TAB && value != RECENT_TAB ->
             scrollTabs(direction * tabStrip.width() * .75f)
-        canPin(value) || isSelected(value) -> scrollGrid(direction * if (searching) grid.width() else grid.height())
+        canPin(value) || isSelected(value) || kaomojiVisible && kaomojiLabel(value) != null -> scrollGrid(direction * if (searching) grid.width() else grid.height())
         else -> false
     }
 
     companion object {
         private const val TAB = "emoji-tab:"
+        private const val KAOMOJI = "kaomoji"
+        private const val KAOMOJI_GROUP = "kaomoji-group:"
+        private const val KAOMOJI_ITEM = "kaomoji-item:"
         private const val FAVORITES = "favorites"
         private const val RECENT = "recent"
         const val FAVORITES_TAB = TAB + FAVORITES

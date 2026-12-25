@@ -14,6 +14,10 @@ final class LapkiDictationSettings {
  static boolean smart(Context c){return flag(c,SMART,true);}
  static boolean period(Context c){return flag(c,PERIOD,true);}
  static boolean mask(Context c){return flag(c,MASK,false);}
+ static int debugChunkSeconds(Context c){try{return LongDictationPcm.chunkSeconds(prefs(c).getInt("debug_chunk_seconds",60));}catch(ClassCastException bad){return 60;}}
+ static void setDebugChunkSeconds(Context c,int v){prefs(c).edit().putInt("debug_chunk_seconds",LongDictationPcm.chunkSeconds(v)).apply();}
+ static int durationMinutes(Context c){try{return LongDictationPcm.minutes(prefs(c).getInt("duration_minutes",LongDictationPcm.DEFAULT_MINUTES));}catch(ClassCastException bad){return LongDictationPcm.DEFAULT_MINUTES;}}
+ static void setDurationMinutes(Context c,int v){prefs(c).edit().putInt("duration_minutes",LongDictationPcm.minutes(v)).apply();}
  static boolean pauseMusic(Context c){return flag(c,"pause_music",true);}
  static String microphoneMode(Context c){try{return prefs(c).getString("mic_mode","AUTO");}catch(ClassCastException bad){return "AUTO";}}
  static void setMicrophoneMode(Context c,String v){prefs(c).edit().putString("mic_mode",v).apply();}

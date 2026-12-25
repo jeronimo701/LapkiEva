@@ -32,6 +32,18 @@ internal class KeyboardEditIcon(
     private val progress by lazy { InlineEditDots(context.resources.displayMetrics.density) }
     private var showingProgress = false
     private var shownIcon = icon
+    private var progressLabel: String? = null
+
+    fun setProgressLabel(label: String?) {
+        if (progressLabel == label) return
+        progressLabel = label
+        progress.setLabel(label)
+        if (showingProgress) {
+            val description = label ?: view.context.getString(R.string.keyboard_improve_busy)
+            view.contentDescription = description
+            view.tooltipText = description
+        }
+    }
 
     fun render(enabled: Boolean, busy: Boolean = false, history: KeyboardContextualEdit = KeyboardContextualEdit.NONE,
                readyIcon: Int = icon, muted: Boolean = false,
@@ -51,7 +63,7 @@ internal class KeyboardEditIcon(
             shownIcon = nextIcon
         }
         val description = when {
-            busy -> view.context.getString(R.string.keyboard_improve_busy)
+            busy -> progressLabel ?: view.context.getString(R.string.keyboard_improve_busy)
             history == KeyboardContextualEdit.UNDO -> view.context.getString(R.string.keyboard_proofread_undo)
             history == KeyboardContextualEdit.REDO -> view.context.getString(R.string.keyboard_proofread_redo)
             else -> labelOverride ?: label
@@ -75,6 +87,8 @@ private class InlineEditDots(density: Float) : Drawable(), Animatable {
     private var phase = 0
     private var running = false
     private var requested = false
+    private var label: String? = null
+    fun setLabel(value: String?) { label = value; invalidateSelf() }
     private val step = object : Runnable {
         override fun run() {
             if (!running || !isVisible || !ValueAnimator.areAnimatorsEnabled()) { pause(); return }
@@ -87,9 +101,19 @@ private class InlineEditDots(density: Float) : Drawable(), Animatable {
     override fun draw(canvas: Canvas) {
         val unit = minOf(bounds.width(), bounds.height()).toFloat()
         if (unit <= 0f) return
+        val number = label
+        if (number != null) {
+            paint.alpha = inactiveAlpha
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = unit * .39f
+            val width = paint.measureText(number)
+            if (width > unit * .96f) paint.textSize *= unit * .96f / width
+            canvas.drawText(number, bounds.exactCenterX(), bounds.top + unit * .46f, paint)
+        }
+        val y = if (number == null) bounds.exactCenterY() else bounds.top + unit * .76f
         for (i in 0..2) {
             paint.alpha = if (i == phase || !ValueAnimator.areAnimatorsEnabled()) inactiveAlpha else inactiveAlpha * 3 / 8
-            canvas.drawCircle(bounds.exactCenterX() + (i - 1) * unit * .18f, bounds.exactCenterY(), unit * .056f, paint)
+            canvas.drawCircle(bounds.exactCenterX() + (i - 1) * unit * .18f, y, unit * .056f, paint)
         }
     }
 

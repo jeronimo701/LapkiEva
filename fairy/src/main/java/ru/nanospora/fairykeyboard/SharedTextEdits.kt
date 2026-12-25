@@ -38,7 +38,7 @@ internal class SharedTextEdits(private val context: Context) {
     }
 
     // A lack of a compatible direct model may fall back. A rejected generation never does.
-    fun run(text: String, operation: String, done: (TextImprovementResult?) -> Unit): () -> Unit {
+    fun run(text: String, operation: String, customPrompt: String? = null, done: (TextImprovementResult?) -> Unit): () -> Unit {
         val cancelled = AtomicBoolean()
         val lock = Any()
         var handle = 0L
@@ -54,11 +54,11 @@ internal class SharedTextEdits(private val context: Context) {
         val task = worker.submit {
             if (cancelled.get()) return@submit
             val result = try {
-                val prompt = LlmEditPrompt.make(text, operation)
+                val prompt = LlmEditPrompt.make(text, operation, customPrompt)
                 val fd = if (prompt != null) modelFd(context) else null
                 when {
                     prompt == null -> TextImprovementResult(TextImprovementStatus.FAILED)
-                    DirectLlmRoute.mayUseLegacy(false, supported(), fd != null) -> null
+                    DirectLlmRoute.mayUseLegacy(false, supported(), fd != null) -> if (customPrompt == null) null else TextImprovementResult(TextImprovementStatus.UNAVAILABLE)
                     else -> requireNotNull(fd).use { descriptor ->
                         val h = SharedLlmNative.nativeCreate()
                         check(h != 0L)
@@ -100,6 +100,89 @@ internal class SharedTextEdits(private val context: Context) {
             cancelled.set(true)
             task.cancel(false)
             synchronized(lock) { if (handle != 0L) SharedLlmNative.nativeCancel(handle, 1) }
+        }
+    }
+
+    /** Keep one read-only descriptor and one native Session warm across bounded chunks. */
+    fun runChunks(text: String, parts: List<LlmEditChunks.Part>, operation: String, customPrompt: String?,
+                  progress: (Int) -> Unit, done: (LlmEditChunks.Result?) -> Unit): () -> Unit {
+        val cancelled = AtomicBoolean()
+        val lock = Any()
+        var handle = 0L
+        var ticket = 0L
+        var finished = false // Main thread only.
+        val original = LlmEditChunks.Assembly(text, parts).abort()
+        val deadline = Runnable {
+            if (!finished && !cancelled.get()) {
+                finished = true
+                cancelled.set(true)
+                synchronized(lock) { if (handle != 0L) SharedLlmNative.nativeCancel(handle, maxOf(1L, ticket)) }
+                done(original)
+            }
+        }
+        val task = worker.submit {
+            if (cancelled.get()) return@submit
+            val result = try {
+                val fd = modelFd(context)
+                if (DirectLlmRoute.mayUseLegacy(false, supported(), fd != null)) if (customPrompt == null) null else original
+                else requireNotNull(fd).use { descriptor ->
+                    val h = SharedLlmNative.nativeCreate()
+                    check(h != 0L)
+                    synchronized(lock) {
+                        handle = h
+                        if (cancelled.get()) SharedLlmNative.nativeCancel(h, 1)
+                    }
+                    try {
+                        val assembly = LlmEditChunks.Assembly(text, parts)
+                        var index = 0L
+                        for (part in parts) {
+                            if (cancelled.get()) break
+                            if (!part.process()) { assembly.append(part, null); continue }
+                            val id = ++index
+                            synchronized(lock) {
+                                ticket = id
+                                if (cancelled.get()) SharedLlmNative.nativeCancel(h, id)
+                            }
+                            main.post {
+                                if (!finished && !cancelled.get()) {
+                                    main.removeCallbacks(deadline)
+                                    main.postDelayed(deadline, 35_000L)
+                                    progress(id.toInt())
+                                }
+                            }
+                            val output = try {
+                                val prompt = LlmEditPrompt.make(part.core(), operation, customPrompt)
+                                if (prompt == null) null else {
+                                    val bytes = SharedLlmNative.nativeAnswer(h, id, descriptor.fd, candidate.bytes, prompt, 2)
+                                    val raw = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                                    LlmEditPolicy.validate(part.core(), raw, operation)
+                                }
+                            } catch (_: Exception) { null }
+                            if (cancelled.get()) break
+                            assembly.append(part, output)
+                        }
+                        if (cancelled.get()) original else assembly.finish()
+                    } finally {
+                        synchronized(lock) { handle = 0L }
+                        SharedLlmNative.nativeClose(h)
+                    }
+                }
+            } catch (_: Exception) { original }
+              catch (_: LinkageError) { original }
+            main.post {
+                main.removeCallbacks(deadline)
+                if (!finished && !cancelled.get()) {
+                    finished = true
+                    done(result)
+                }
+            }
+        }
+        main.postDelayed(deadline, 35_000L)
+        return {
+            main.removeCallbacks(deadline)
+            cancelled.set(true)
+            task.cancel(false)
+            synchronized(lock) { if (handle != 0L) SharedLlmNative.nativeCancel(handle, maxOf(1L, ticket)) }
         }
     }
 }

@@ -14,6 +14,7 @@ internal fun KeyboardHeader.resetTools() {
 
 internal fun KeyboardHeader.disposeTools() {
     pendingStylingFailure = false
+    setTextEditProgress(null)
     timer.removeCallbacks(clearNotice)
     noticeMessage = null
     commandBar.close()

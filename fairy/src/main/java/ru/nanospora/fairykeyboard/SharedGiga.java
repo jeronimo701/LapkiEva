@@ -74,13 +74,13 @@ final class SharedGiga {
  private static boolean loadedLocal,loadedPreference;
  private static String actualWarning;
  private static final Object USAGE=new Object();
- private static boolean voiceActive,mutationActive;
- static boolean beginVoice(){synchronized(USAGE){if(mutationActive||voiceActive)return false;voiceActive=true;return true;}}
+ private static boolean voiceActive,mutationActive,decodeInFlight;
+ static boolean beginVoice(){synchronized(USAGE){if(mutationActive||voiceActive||decodeInFlight)return false;voiceActive=true;return true;}}
  static void endVoice(){synchronized(USAGE){voiceActive=false;}}
- static boolean busy(){synchronized(USAGE){return voiceActive||mutationActive;}}
+ static boolean busy(){synchronized(USAGE){return voiceActive||mutationActive||decodeInFlight;}}
  @FunctionalInterface interface Mutation {void run()throws IOException;}
  static void mutateModels(Mutation action)throws IOException{
-  synchronized(USAGE){if(voiceActive||mutationActive)throw new IOException("Dictation active");mutationActive=true;}
+  synchronized(USAGE){if(voiceActive||mutationActive||decodeInFlight)throw new IOException("Dictation active");mutationActive=true;}
   Future<?> future=WORK.submit(()->{try{close();action.run();}finally{synchronized(USAGE){mutationActive=false;}}return null;});
   boolean interrupted=false;
   try{for(;;)try{future.get();return;}catch(InterruptedException e){interrupted=true;}}
@@ -112,21 +112,29 @@ final class SharedGiga {
   return WORK.submit(()->{try{open(app,preferred);}catch(IOException|RuntimeException|LinkageError ignored){close();}finally{expire();}});
  }
  // null indicates unavailable, an empty result is valid silence and does not invoke the fallback.
- static Future<?> recognize(Context c,String preferred,byte[] pcm,java.util.function.BiConsumer<String,String> result){
-  if(!LapkiRnntStore.isRnnt(preferred)&&!providerInstalled(c)&&!hasLocalSpeech(c)){MAIN.post(()->result.accept(null,null));return null;}
+ // retrySmaller is true ONLY after loading a model and failing bounded inference.
+ @FunctionalInterface interface RecognitionResult {void accept(String text,String warning,boolean retrySmaller);}
+ static Future<?> recognize(Context c,String preferred,byte[] pcm,RecognitionResult result){
+  if(!LapkiRnntStore.isRnnt(preferred)&&!providerInstalled(c)&&!hasLocalSpeech(c)){MAIN.post(()->result.accept(null,null,false));return null;}
   Context app=c.getApplicationContext();
   return WORK.submit(()->{
    String text=null, warning=null;
+   boolean inferenceBegan=false,retrySmaller=false;
+   synchronized(USAGE){decodeInFlight=true;}
    try {
     long start=SystemClock.elapsedRealtime();open(app,preferred);
     long loaded=SystemClock.elapsedRealtime();
+    inferenceBegan=true;
     float[] samples=new float[pcm.length/2];
     for(int i=0,j=0;i<samples.length;i++,j+=2)samples[i]=(short)((pcm[j]&255)|(pcm[j+1]<<8))/32768f;
     text=decode(samples);warning=actualWarning;
     android.util.Log.i("LapkiLocalAsr","modelMs="+(loaded-start)+" decodeMs="+(SystemClock.elapsedRealtime()-loaded));
    } catch (IOException|RuntimeException|LinkageError e){
     close();
-    if(LapkiRnntStore.isRnnt(preferred)){
+    if(inferenceBegan){
+     retrySmaller=true;
+     warning="Не удалось распознать часть записи.";
+    }else if(LapkiRnntStore.isRnnt(preferred)){
      warning=LapkiRnntStore.IT.equals(preferred)?"IT недоступен; обычная модель":"RNNT недоступна; обычная модель";
      LapkiRnntStore.selectIt(app,false);
      float[] retry=new float[pcm.length/2];for(int i=0,j=0;i<retry.length;i++,j+=2)retry[i]=(short)((pcm[j]&255)|(pcm[j+1]<<8))/32768f;
@@ -134,12 +142,16 @@ final class SharedGiga {
      if(text==null){LapkiRnntStore.selectNormal(app,false);try{open(app,selected(app));text=decode(retry);if(actualWarning!=null)warning+=" · "+actualWarning;}catch(IOException|RuntimeException|LinkageError ignored){close();}}
     }
     android.util.Log.w("LapkiLocalAsr","Local model unavailable: "+e.getClass().getSimpleName());
-   } finally {expire();}
-   String delivered=text, msg=warning;MAIN.post(()->result.accept(delivered,msg));
+   } catch(OutOfMemoryError lowMemory) {
+    close();text=null;retrySmaller=inferenceBegan;warning="Недостаточно памяти для части диктовки. Уменьши её длительность.";
+    android.util.Log.w("LapkiLocalAsr","Insufficient memory for bounded inference");
+   } finally {synchronized(USAGE){decodeInFlight=false;}expire();}
+   String delivered=text, msg=warning;boolean smaller=retrySmaller;MAIN.post(()->result.accept(delivered,msg,smaller));
   });
  }
  private static String decode(float[] samples)throws IOException{
   if(rnnt!=null)try{return rnnt.decode(samples);}catch(ai.onnxruntime.OrtException e){throw new IOException(e);}
+  if(loadedSpeech==Speech.WHISPER&&samples.length>480000)throw new IOException("Whisper chunk exceeds 30s");
   var stream=model.createStream();try{stream.acceptWaveform(samples,16000);model.decode(stream);return model.getResult(stream).getText().trim();}finally{stream.release();}
  }
  private static void open(Context c,String preferred)throws IOException{

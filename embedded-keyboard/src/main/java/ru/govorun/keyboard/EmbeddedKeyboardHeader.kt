@@ -33,6 +33,7 @@ import ru.govorun.keyboard.editor.CompactEditorKeyGesture
 import ru.govorun.keyboard.editor.KeyboardContextualEdit
 import ru.govorun.keyboard.editor.KeyboardEditIcon
 import ru.govorun.keyboard.editor.KeyboardLocalAction
+import ru.govorun.keyboard.editor.SelectionWrapOffer
 import ru.govorun.keyboard.ui.*
 
 /** One shared keyboard surface. Compact mode is a single voice dock, with no second key row. */
@@ -63,7 +64,7 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
     internal var quickPasteEnabled = true
     internal val visibleQuickPasteOffer get() = quickPasteOffer.takeIf {
         quickPasteEnabled && !compactMode && !floating && !active && !recordingBar.dropAnimating &&
-            commandBar.visibility != VISIBLE
+            commandBar.visibility != VISIBLE && !suggestions.wrapping
     }
     internal val quickPasteButton = KeyboardQuickPasteButton(context, pasteQuickClip, dismissQuickClip)
     val candidatesContainer=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -75,7 +76,14 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
     internal val noticeWindow = ProductNotice(this)
     internal val commandBar = KeyboardCommandBar(context, tools, settings, ::togglePanelMode, ::showPanelModeMenu,
         { showEditStyles(it, inTools = true) }, ::updateVoiceControls)
+    internal fun setTextEditProgress(label: String?) {
+        // A visible IME child owns this lease independently from the recording/delete flags.
+        keepScreenOn = label != null
+        compactEdit.setProgressLabel(label)
+        commandBar.setProgressLabel(label)
+    }
     internal var editMode = KeyboardContextualEdit.NONE
+    internal var wrapOffer: SelectionWrapOffer? = null
     internal var localAction: KeyboardLocalAction? = null
     internal val aliasSuggestion = TextView(context).apply {
         textSize = 14f

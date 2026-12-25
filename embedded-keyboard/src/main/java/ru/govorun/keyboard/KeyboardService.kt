@@ -129,6 +129,12 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         if (key == TrailStyle.PREF) main.post { if (::root.isInitialized) root.invalidate() }
         if(key=="learn_words")main.post { PersonalDictionary.invalidatePendingLearning(this);revision++;clearSlate() }
         if (key == KeyboardPreferences.CAPITALS) main.post { refreshCase() }
+        if (key == KeyboardPreferences.ACCIDENTAL_SHIFT) main.post {
+            typedSuggestions.discardBoundary()
+            revision++; clearSlate()
+            if (visible) { pendingTypedSuggestions = true; scheduleTypedRefresh() }
+        }
+        if (key == KeyboardWrapPairs.PREF) main.post { refreshBar() }
         if (key == KeyboardPreferences.SUGGESTIONS) main.post { refreshBar() }
         if (key == "learn_words" && !Appearance.prefs(this).getBoolean("learn_words", true)) main.post { discardRecentLearning() }
         if (KeyboardCommandLayout.isPreference(key) || KeyboardEditingStyles.isPreference(key)) main.post { refreshBar() }
@@ -308,6 +314,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             onStateChanged = {
                 val state = textImprovement.value.state
                 typedSuggestions.setNeuralPaused(state == KeyboardEditState.CHECKING || state == KeyboardEditState.WORKING)
+                if (state != KeyboardEditState.WORKING) updateTextEditProgress(0, 0)
                 refreshBar()
             },
             onApplied = ::afterToolEdit,
@@ -316,9 +323,9 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             fieldEpoch = { epoch },
             check = { style, ready -> voice.checkImprovement(style, ready) },
             checkNotice = { header.showNotice(it) },
-            review = { original, revised, reply ->
+            review = { original, revised, notice, reply ->
                 if (rootInitialized) ru.govorun.keyboard.ui.KeyboardEditReview.show(
-                    root, original, revised, reply,
+                    root, original, revised, notice, reply,
                 ) else null
             },
         )
@@ -392,6 +399,11 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
 
     override fun updateVoiceSpeech(active: Boolean) {
         if (::header.isInitialized) header.recordingBar.setSpeechActive(active)
+    }
+
+    override fun updateTextEditProgress(current: Int, total: Int) {
+        val label = if (visible && total in 1..64 && current in 1..total) "$current/$total" else null
+        if (::header.isInitialized) header.setTextEditProgress(label)
     }
 
     override fun showDictationNotice(message: String) {

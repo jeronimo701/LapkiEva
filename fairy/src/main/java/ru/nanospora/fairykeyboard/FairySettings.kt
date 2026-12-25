@@ -42,7 +42,7 @@ import ru.govorun.keyboard.SetupActivity
 
 class FairySettings : ComponentActivity() {
     private enum class Menu(val title: String) {
-        Home("Лапки Евы"), Typing("Ввод текста"), Gestures("Жесты"), Voice("Модели и диктовка"), Dictionary("Словарь диктовки"), PersonalRules("Свои правила")
+        Home("Лапки Евы"), Typing("Ввод текста"), Gestures("Жесты"), Voice("Модели и диктовка"), Dictionary("Словарь диктовки"), PersonalRules("Свои правила"), QwenStyles("Стили Qwen")
     }
     companion object { internal const val EXTRA_SECTION = "ru.nanospora.fairykeyboard.SECTION" }
     private val inputManager get() = getSystemService(InputMethodManager::class.java)
@@ -210,6 +210,7 @@ class FairySettings : ComponentActivity() {
                             Menu.Voice -> VoiceMenu(anchor, { open(Menu.Dictionary) }, { open(Menu.PersonalRules) })
                             Menu.Dictionary -> DictationDictionaryMenu()
                             Menu.PersonalRules -> PersonalRulesMenu()
+                            Menu.QwenStyles -> QwenStylesMenu()
                         }
                     }
                 }
@@ -267,6 +268,9 @@ class FairySettings : ComponentActivity() {
                 startActivity(SetupActivity.sectionIntent(this, section))
             }
         } + SettingsDestination("Модели и диктовка", PhosphorIcons.Regular.SpeakerHigh, "Микрофон, локальные и общие модели") { open(Menu.Voice) })
+        SettingsSection(title = "Qwen") {
+            SettingsLinkRow(title = "Пользовательские стили", summary = "Название и промпт трёх стилей", onClick = { open(Menu.QwenStyles) })
+        }
         val settingsColors = MaterialTheme.colorScheme
         SettingsSection(title = "") {
             SettingsLinkRow(title = "О приложении", onClick = {
@@ -336,6 +340,58 @@ class FairySettings : ComponentActivity() {
         }
     }
 
+    @Composable private fun QwenStylesMenu() {
+        SettingsSection(title = "Пользовательские стили Qwen") {
+            SettingsInfoRow(title = "Три редактируемых стиля",
+                summary = "Измени название и промпт, затем нажми «Сохранить». Название появится в меню Qwen. Изменённые промпты работают напрямую с Qwen3.5 2B из Мешочка Евы, без Тени. Обычные стили не меняются.")
+        }
+        for (id in QwenCustomStyles.ids) key(id) {
+            var name by rememberSaveable { mutableStateOf(QwenCustomStyles.name(this@FairySettings, id)) }
+            var prompt by rememberSaveable { mutableStateOf(QwenCustomStyles.prompt(this@FairySettings, id)) }
+            val validName = QwenCustomStyles.validName(name)
+            val validPrompt = QwenCustomStyles.validPrompt(prompt)
+            SettingsSection(title = QwenCustomStyles.defaultName(id)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= QwenCustomStyles.MAX_NAME) name = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    isError = !validName,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { if (it.length <= QwenCustomStyles.MAX_PROMPT) prompt = it },
+                    label = { Text("Промпт") },
+                    supportingText = { Text("${prompt.length}/${QwenCustomStyles.MAX_PROMPT}") },
+                    isError = !validPrompt,
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
+                if (!validName || !validPrompt) {
+                    SettingsInfoRow(title = "Проверь текст",
+                        summary = "Не оставляй поля пустыми и не используй служебные разделители Qwen (<|…|>).")
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        QwenCustomStyles.reset(this@FairySettings, id)
+                        name = QwenCustomStyles.defaultName(id)
+                        prompt = QwenCustomStyles.defaultPrompt(id)
+                    }) { Text("Сбросить") }
+                    TextButton(enabled = validName && validPrompt, onClick = {
+                        if (QwenCustomStyles.save(this@FairySettings, id, name, prompt)) {
+                            name = QwenCustomStyles.name(this@FairySettings, id)
+                            prompt = QwenCustomStyles.prompt(this@FairySettings, id)
+                            Toast.makeText(this@FairySettings, "Стиль сохранён", Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("Сохранить") }
+                }
+            }
+        }
+    }
+
     @Composable private fun GestureMenu() {
         SettingsSection {
             SettingsLinkRow(title = "Жесты клавиатуры",
@@ -372,6 +428,8 @@ class FairySettings : ComponentActivity() {
         var period by remember { mutableStateOf(LapkiDictationSettings.period(this)) }
         var mask by remember { mutableStateOf(LapkiDictationSettings.mask(this)) }
         var pauseMusic by remember { mutableStateOf(LapkiDictationSettings.pauseMusic(this)) }
+        var duration by remember { mutableStateOf(LapkiDictationSettings.durationMinutes(this)) }
+        var chunkSeconds by remember { mutableStateOf(LapkiDictationSettings.debugChunkSeconds(this)) }
         var microphoneMode by remember { mutableStateOf(LapkiMicMode.stored(LapkiDictationSettings.microphoneMode(this))) }
         var chooseMicrophone by remember { mutableStateOf(false) }
         var dictionary by remember { mutableStateOf(LapkiDictationSettings.dictionaryEnabled(this)) }
@@ -391,6 +449,16 @@ class FairySettings : ComponentActivity() {
                 options = LapkiMicMode.entries, optionLabel = { it.title }, optionDescription = { it.description },
                 onSelected = { microphoneMode = it; LapkiDictationSettings.setMicrophoneMode(this, it.name) },
                 onDismissRequest = { chooseMicrophone = false })
+            SettingsSliderRow(title = "Максимальная длительность диктовки", valueText = "$duration мин",
+                value = duration.toFloat(), range = 1f..15f, steps = 13) {
+                duration = kotlin.math.round(it).toInt().coerceIn(1, 15)
+                LapkiDictationSettings.setDurationMinutes(this, duration)
+            }
+            SettingsSliderRow(title = "Размер части распознавания (тест)", valueText = "$chunkSeconds сек",
+                value = chunkSeconds.toFloat(), range = 30f..120f, steps = 2) {
+                chunkSeconds = (kotlin.math.round(it / 30f).toInt() * 30).coerceIn(30,120)
+                LapkiDictationSettings.setDebugChunkSeconds(this,chunkSeconds)
+            }
             SettingsSwitchRow(title = getString(R.string.lapki_pause_music),
                 summary = getString(R.string.lapki_pause_music_summary),
                 checked = pauseMusic, onCheckedChange = { pauseMusic = it; LapkiDictationSettings.setPauseMusic(this, it) })

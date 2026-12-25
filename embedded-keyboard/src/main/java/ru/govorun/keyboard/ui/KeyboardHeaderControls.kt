@@ -45,13 +45,14 @@ internal fun KeyboardHeader.updateVoiceControls() {
         val colors = buttonStyle?.first ?: Appearance.palette(context)
         ProductNotice.Style(colors.special, colors.text, KeyboardTypography.interfaceTypeface(context))
     }
-    val showAutofill = !floating && !rail && !recovering && !showCommands && inlineAutofill.populated
+    val showWrap = full && !rail && !showCommands && suggestions.wrapping
+    val showAutofill = !showWrap && !floating && !rail && !recovering && !showCommands && inlineAutofill.populated
     inlineAutofill.visibility = if (showAutofill) VISIBLE else GONE
     val showLocalAction = !floating && !rail && !showAutofill && !showCommands
-    val showSelectedEdit = showLocalAction && selection
+    val showSelectedEdit = showLocalAction && selection && !showWrap
     val hasEditHistory = editMode == KeyboardContextualEdit.UNDO || editMode == KeyboardContextualEdit.REDO
-    val showRestore = if (compactMode) compactRestore && !hasEditHistory else showLocalAction && !showSelectedEdit && localAction?.restore == true
-    val showAlias = showLocalAction && !showSelectedEdit && full && localAction?.restore == false
+    val showRestore = if (compactMode) compactRestore && !hasEditHistory else showLocalAction && !showSelectedEdit && !showWrap && localAction?.restore == true
+    val showAlias = showLocalAction && !showSelectedEdit && !showWrap && full && localAction?.restore == false
     aliasSuggestion.visibility = if (showAlias) VISIBLE else GONE
     restoreButton.visibility = if (expanded && showRestore) VISIBLE else GONE
     if (showRestore) restoreButton.contentDescription = localAction?.takeIf { it.restore }?.label ?: "Вернуть текст"
@@ -59,7 +60,7 @@ internal fun KeyboardHeader.updateVoiceControls() {
     val showEdit = showContextualEdit && expanded && !showRecordingControls && !showRestore && (!showCommands || hasEditHistory)
     compactEditButton.visibility = if (showEdit) VISIBLE else GONE
     val prefs = Appearance.prefs(context)
-    val recent = full && expanded && !rail && !showRestore && !showCommands && !showAutofill && !tools.editState().pending &&
+    val recent = !showWrap && full && expanded && !rail && !showRestore && !showCommands && !showAutofill && !tools.editState().pending &&
         (prefs.getBoolean(KeyboardDictationActions.TRANSLATE, true) || prefs.getBoolean(KeyboardDictationActions.NOTE, true)) && tools.hasRecentDictation()
     translatedButton.visibility = if (recent && prefs.getBoolean(KeyboardDictationActions.TRANSLATE, true)) VISIBLE else GONE
     dictatedNoteButton.visibility = if (recent && prefs.getBoolean(KeyboardDictationActions.NOTE, true)) VISIBLE else GONE
@@ -109,7 +110,8 @@ internal fun KeyboardHeader.updateVoiceControls() {
     bird.view.visibility = if (recordingBar.dropAnimating || compactProcessing) INVISIBLE else VISIBLE
     cancelButton.visibility = if (showRecordingControls) VISIBLE else GONE
     cancelButton.isEnabled = !cancelling
-    val caption = if (compactMode) "" else voiceLabel
+    val caption = if (compactMode) "" else if (phase == VoicePhase.PROCESSING &&
+        voiceLabel.isNotEmpty() && voiceStatus?.startsWith("Распознаю:") == true) voiceStatus.orEmpty() else voiceLabel
     compactProgress.visibility = if (compactProcessing) VISIBLE else GONE
     dictationButton.visibility = if (!compactMode && !showCommands && active && !cancelling) VISIBLE else GONE
     if (!TextUtils.equals(dictationButton.text, caption)) dictationButton.text = caption

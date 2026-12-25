@@ -113,6 +113,7 @@ internal fun KeyboardService.refreshBar() {
     syncClipboard(p)
     header.setLocalAction(editorAction)
     header.editMode = contextualEdit()
+    header.wrapOffer = if (toolOpen) null else selectionWrapOffer()
     header.inlineAutofill.show(inlineAutofillSuggestions)
     val recovery = (RecoveryText.text.isNotEmpty() || canRestoreDictation()) && !password
     val canShowDictionaryAction = show && visible && !surface.compact && !surface.numeric && !surface.emoji &&

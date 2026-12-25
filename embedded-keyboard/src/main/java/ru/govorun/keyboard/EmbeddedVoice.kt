@@ -54,6 +54,7 @@ interface KeyboardVoiceEditor {
     fun refreshKeyboardSettings()
     fun updateVoiceSpeech(active: Boolean)
     fun showDictationNotice(message: String)
+    fun updateTextEditProgress(current: Int, total: Int) {}
     fun isRecordingEditor(editor: Long): Boolean
     fun beginDictationEditSession()
     fun rememberDeliveredEdit(editor: Long, text: String, original: String)
@@ -132,6 +133,7 @@ data class TextImprovementResult(
     val status: TextImprovementStatus,
     val text: String? = null,
     val needsPreview: Boolean = false,
+    val previewNotice: String? = null,
 )
 
 enum class DictationTrigger { TAP, SCREEN_HOLD, VOLUME_HOLD }
@@ -157,7 +159,7 @@ object RecoveryText {
     fun keep(value: String) {
         failures++
         if (!retainFailedText) return
-        text = (if (text.isEmpty()) value else "$text $value").take(16_000)
+        text = RecoveryTranscript.append(text, value)
     }
 
     fun clear() { text = "" }

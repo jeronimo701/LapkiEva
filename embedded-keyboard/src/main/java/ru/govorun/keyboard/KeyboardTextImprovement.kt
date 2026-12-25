@@ -38,7 +38,7 @@ class KeyboardTextImprovement(
     private val fieldEpoch: () -> Long = { 0L },
     private val check: (String?, (String?) -> Unit) -> (() -> Unit)? = { _, reply -> reply(null); null },
     private val checkNotice: (String) -> Unit = {},
-    private val review: ((String, String, (Boolean) -> Unit) -> (() -> Unit)?)? = null,
+    private val review: ((String, String, String?, (Boolean) -> Unit) -> (() -> Unit)?)? = null,
 ) {
     private data class Insertion(val ic: InputConnection, val info: EditorInfo, val target: Target)
     private var insertion: Insertion? = null
@@ -117,6 +117,7 @@ class KeyboardTextImprovement(
     private var replacingRange = false
     private var dismissReview: (() -> Unit)? = null
     private var previewSelection: Pair<Int, Int>? = null
+    private var pendingSelection: Pair<Int, Int>? = null
     val state: KeyboardEditState
         get() = when {
             working -> KeyboardEditState.WORKING
@@ -190,15 +191,18 @@ class KeyboardTextImprovement(
         if (!beforeSending()) return
         val stamp = ++generation
         checking = true
+        pendingSelection = current.selection
         val stopCheck = check(style, checkResult@{ message ->
             if (stamp != generation || !checking) return@checkResult
             checking = false
             cancel = null
             if (!field.matches(fieldEpoch(), connection(), editor()) || current != snapshot(ic)) {
+                pendingSelection = null
                 onStateChanged()
                 return@checkResult
             }
             if (message != null) {
+                pendingSelection = null
                 checkNotice(message)
                 onStateChanged()
                 return@checkResult
@@ -210,6 +214,7 @@ class KeyboardTextImprovement(
             cancel = stopCheck
             if (stopCheck == null) {
                 checking = false
+                pendingSelection = null
                 feedback(R.string.keyboard_proofread_unavailable)
             }
             onStateChanged()
@@ -225,6 +230,7 @@ class KeyboardTextImprovement(
             if (stamp != generation) return@complete false
             cancel = null
             working = false
+            pendingSelection = null
             try {
                 if (!field.matches(fieldEpoch(), connection(), editor()) || current != snapshot(ic)) {
                     feedback(R.string.keyboard_proofread_changed)
@@ -239,6 +245,7 @@ class KeyboardTextImprovement(
         cancel = stop
         if (stop == null) {
             working = false
+            pendingSelection = null
             feedback(R.string.keyboard_proofread_failed)
         }
         onStateChanged()
@@ -263,7 +270,8 @@ class KeyboardTextImprovement(
             TextImprovementStatus.OK -> null
         }
         if (notice != null) {
-            feedback(notice)
+            val details = result.previewNotice
+            if (!details.isNullOrBlank()) checkNotice(details) else feedback(notice)
             return result.status == TextImprovementStatus.UNCHANGED
         }
         val output = result.text?.trim()?.takeIf {
@@ -281,7 +289,7 @@ class KeyboardTextImprovement(
         if (!result.needsPreview) return apply(ic, info, current, target, revised)
         // The review cannot write until the user accepts and the same field/snapshot is rechecked.
         var resolved = false
-        val close = review?.invoke(target.text, revised) { accepted ->
+        val close = review?.invoke(target.text, revised, result.previewNotice) { accepted ->
             if (!resolved) {
                 resolved = true
                 dismissReview = null
@@ -361,6 +369,17 @@ class KeyboardTextImprovement(
     fun selectionChanged(start: Int, end: Int) {
         // Some editors report our intermediate selection synchronously inside the batch.
         if (replacingRange) return
+        pendingSelection?.let { expected ->
+            if ((start to end) != expected && (end to start) != expected) {
+                val live = runCatching { connection()?.let { EditorCommands.surrounding(it, 0, 0) } }.getOrNull()
+                val range = live?.let { (it.offset + it.selectionStart) to (it.offset + it.selectionEnd) }
+                if (range == null || range != expected && range != (expected.second to expected.first)) {
+                    cancelRequest()
+                    feedback(R.string.keyboard_proofread_changed)
+                    onStateChanged()
+                }
+            }
+        }
         previewSelection?.let { expected ->
             if ((start to end) != expected && (end to start) != expected) {
                 val close = dismissReview
@@ -402,6 +421,7 @@ class KeyboardTextImprovement(
         generation++
         working = false
         checking = false
+        pendingSelection = null
         val previous = cancel
         cancel = null
         previous?.invoke()

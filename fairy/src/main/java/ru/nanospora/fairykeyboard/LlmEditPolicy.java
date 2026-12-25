@@ -46,6 +46,45 @@ final class LlmEditPolicy {
   }
   return target>0&&target>=other*3;
  }
+ static boolean expressive(String op){
+  return "BUSINESS".equals(op)||"SHORT".equals(op)||"FRIENDLY".equals(op)||"BIBLICAL".equals(op)||"YODA".equals(op)||"STONE".equals(op);
+ }
+ /** Dominant script: 1 Cyrillic, 2 Latin, 0 mixed/other. */
+ static int dominantScript(String s){
+  int cyr=0,lat=0,other=0;
+  for(int cp:s.codePoints().toArray())if(Character.isLetter(cp)){
+   var script=Character.UnicodeScript.of(cp);
+   if(script==Character.UnicodeScript.CYRILLIC)cyr++;
+   else if(script==Character.UnicodeScript.LATIN)lat++;else other++;
+  }
+  if(cyr>=4&&cyr>=(lat+other)*2)return 1;
+  if(lat>=4&&lat>=(cyr+other)*2)return 2;
+  return 0;
+ }
+ private static final Pattern LATIN_WORD=Pattern.compile("(?<![\\p{L}\\p{N}_])[A-Za-z][A-Za-z0-9_+-]*(?![\\p{L}\\p{N}_])");
+ private static List<String> styleTerms(String s,boolean cyrillic){
+  var terms=new ArrayList<String>();var m=LATIN_WORD.matcher(s);
+  while(m.find()){
+   String t=m.group();
+   if(cyrillic||t.matches("[A-Z][A-Z0-9_+-]{1,}")||t.matches("[A-Za-z][a-z0-9_+-]+[A-Z][A-Za-z0-9_+-]*"))terms.add(t);
+  }
+  return terms;
+ }
+ private static List<String> styleNumberTokens(List<String> tokens){
+  var out=new ArrayList<String>();
+  for(String token:tokens){
+   if(token.matches("[0-9]{1,3}(?:\\.[0-9]{1,3}){3}:[0-9]{1,5}")){
+    int colon=token.lastIndexOf(':');out.add(token.substring(0,colon));out.add(token.substring(colon+1));
+   }else out.add(token);
+  }
+  return out;
+ }
+ private static boolean containsMultiset(List<String> required,List<String> supplied){
+  var remaining=new ArrayList<>(supplied);for(String t:required)if(!remaining.remove(t))return false;return true;
+ }
+ private static boolean sameMultiset(List<String> a,List<String> b){
+  var x=new ArrayList<>(a);var y=new ArrayList<>(b);java.util.Collections.sort(x);java.util.Collections.sort(y);return x.equals(y);
+ }
  static String validate(String original,String output,String operation){
   if(!acceptsInput(original)||output==null||operation==null)return null;
   String result=output.strip();
@@ -53,7 +92,22 @@ final class LlmEditPolicy {
   boolean toRu=operation.equals("EN_TO_RU"),toEn=operation.equals("RU_TO_EN");
   boolean translated=toRu||toEn;
   if(translated&&original.strip().equalsIgnoreCase(result))return null;
-  if(!protectedTokens(original,translated).equals(protectedTokens(result,translated)))return null;
+  var originalTokens=protectedTokens(original,translated);var resultTokens=protectedTokens(result,translated);
+  if(expressive(operation)){
+   int lang=dominantScript(original);
+   if(lang!=0&&dominantScript(result)!=lang)return null;
+   if(!sameMultiset(styleNumberTokens(originalTokens),styleNumberTokens(resultTokens)))return null;
+   if(!containsMultiset(styleTerms(original,lang==1),styleTerms(result,lang==1)))return null;
+   // An illustrative prompt must not supply people/objects absent in the actual text.
+   if(lang==1){
+    var source=original.toLowerCase(java.util.Locale.ROOT);
+    var candidate=result.toLowerCase(java.util.Locale.ROOT);
+    String[] exemplar=operation.equals("BIBLICAL")?new String[]{"путник","дожд"}:operation.equals("STONE")?new String[]{"плотник","стул"}:new String[0];
+    for(String token:exemplar)if(candidate.contains(token)&&!source.contains(token))return null;
+    // A radically shortened caveman rewrite can omit ordinary facts that are not numerical anchors.
+    if(operation.equals("STONE")&&original.length()>=80&&result.length()*100L<original.length()*55L)return null;
+   }
+  }else if(!originalTokens.equals(resultTokens))return null;
   for(var marker:TIME)if(occurrences(marker,original)!=occurrences(marker,result))return null;
   if(translated){
    // Names, abbreviations, URLs and product codes may remain in their original script.

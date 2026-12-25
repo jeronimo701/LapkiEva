@@ -88,7 +88,7 @@ internal fun KeyboardService.resumeCaseAfterSpaceDrag(forLetter: Boolean) {
     if (forLetter) refreshCase()
 }
 
-private fun KeyboardService.automaticCaseAtCaret(): Boolean {
+internal fun KeyboardService.automaticCaseAtCaret(): Boolean {
     val type = currentInputEditorInfo?.inputType ?: return false
     if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
     if (type and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS != 0) return true

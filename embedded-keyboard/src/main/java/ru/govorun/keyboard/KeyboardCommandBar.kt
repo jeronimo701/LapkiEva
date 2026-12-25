@@ -250,6 +250,12 @@ internal class KeyboardCommandBar(
     val hasCommands get() = KeyboardCommandLayout.hasCommands(prefs, actions.selfHostedEdits()) { actions.editState() != KeyboardEditState.UNAVAILABLE } || actions.shortcuts().isNotEmpty()
     private var tinted = false
     private var runningItem: String? = null
+    private var editProgressLabel: String? = null
+    fun setProgressLabel(label: String?) {
+        editProgressLabel = label
+        improve.setProgressLabel(label)
+        shortcutButtons.values.forEach { it.setProgressLabel(label) }
+    }
     val showsProgress get() = open && actions.editState() == KeyboardEditState.WORKING &&
         (runningItem in shortcutButtons || runningItem == KeyboardCommand.IMPROVE.name && improveButton.parent == commandRow)
 
@@ -367,9 +373,13 @@ internal class KeyboardCommandBar(
         val canChooseStyle = canEdit && actions.defaultEditAvailable()
         KeyboardIcons.tintHeaderButton(improve.view, p.muted)
         val improveBusy = busy && runningItem == KeyboardCommand.IMPROVE.name
+        improve.setProgressLabel(editProgressLabel)
         improve.render(enabled = available && !state.pending, muted = !canChooseStyle && !improveBusy, busy = improveBusy,
             readyIcon = keyboardTextEditIcon(actions.selfHostedEdits()))
-        shortcutButtons.forEach { (key, button) -> button.render(enabled = canEdit, busy = busy && runningItem == key) }
+        shortcutButtons.forEach { (key, button) ->
+            button.setProgressLabel(editProgressLabel)
+            button.render(enabled = canEdit, busy = busy && runningItem == key)
+        }
     }
 
     private fun hasEdits() = actions.defaultEditAvailable()

@@ -14,7 +14,7 @@ import ru.govorun.keyboard.R
 import kotlin.math.roundToInt
 
 internal object KeyboardEditReview {
-    fun show(anchor: View, original: String, suggestion: String, reply: (Boolean) -> Unit): (() -> Unit)? {
+    fun show(anchor: View, original: String, suggestion: String, notice: String?, reply: (Boolean) -> Unit): (() -> Unit)? {
         if (!anchor.isAttachedToWindow || anchor.windowToken == null) return null
         val ctx = anchor.context
         val dm = anchor.resources.displayMetrics
@@ -32,6 +32,7 @@ internal object KeyboardEditReview {
             setPadding(0, dp(4), 0, dp(4))
         }
         column.addView(label(ctx.getText(R.string.keyboard_llm_review_heading), 17f))
+        if (!notice.isNullOrBlank()) column.addView(label(notice, 13f))
         val scroll = ScrollView(ctx)
         val sections = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL

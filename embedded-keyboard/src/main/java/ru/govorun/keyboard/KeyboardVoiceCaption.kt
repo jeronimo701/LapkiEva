@@ -52,7 +52,7 @@ internal fun voiceAccessibilityStatus(previous: VoicePhase, phase: VoicePhase, s
     when (phase) {
         VoicePhase.CONNECTING -> null
         VoicePhase.LISTENING -> "Говорите"
-        VoicePhase.PROCESSING -> "Обрабатываю запись"
+        VoicePhase.PROCESSING -> if (status.startsWith("Распознаю:")) status else "Обрабатываю запись"
         VoicePhase.ERROR -> status
         VoicePhase.READY -> when (previous) {
             VoicePhase.READY -> current

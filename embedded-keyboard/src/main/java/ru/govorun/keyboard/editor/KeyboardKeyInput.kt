@@ -203,9 +203,16 @@ internal fun KeyboardService.keyInBatch(value: String, ic: android.view.inputmet
             val replacementPrefix=if(continuing && !replacement!!.prefixInserted) replacement.prefix else ""
             val userCase=shift||capsLock
             val typed = if (surface.upper && !surface.isSymbolPage) value.uppercase() else value
+            // Capture automatic initial case before mutation, separately from one-shot Shift and Caps Lock.
+            // The actual editor's caps mode must concur; a stale upper-case surface is insufficient.
+            val automaticInitial = accidentalShiftEnabled() && !shift && !capsLock &&
+                backspace.typedLetterCount == 0 && typed.singleOrNull()?.isUpperCase() == true &&
+                automaticCaseAtCaret()
             clearSlate(keepReplacement=continuing, keepCandidates=pendingTypedSuggestions, redraw=false)
             accepted=correction != null || backspace.type(ic, (if(separator) " " else "")+replacementPrefix+typed+suffix, !password && backspace.supportsWords(currentInputEditorInfo, false), surface.tapNeighbor, surface.tapOptions, surface.typingTapTime, inBatch = true, beforeEdit = beforeEdit, rapid = rapidPrefix != null,
-                leadingSpace = pendingSpace && !separator && replacementPrefix.isEmpty())
+                leadingSpace = pendingSpace && !separator && replacementPrefix.isEmpty(),
+                manualShift = accidentalShiftEnabled() && shift && !capsLock && typed.singleOrNull()?.isUpperCase() == true,
+                automaticInitial = automaticInitial)
             if (accepted && surface.isSymbolPage && !surface.emoji && !surface.numeric) surface.hasTypedSymbol = true
             if(continuing)wordEdit.replacement=if(accepted) replacement!!.copy(text=replacement.text+typed,
                 learnedText=replacement.learnedText+(if(userCase)typed else value),prefixInserted=true)
@@ -281,14 +288,17 @@ private fun KeyboardService.correctTypedWord(value: String, ic: InputConnection,
             }
         }
     }
-    if (!typedCorrectionEnabled()) return null
+    val autoCorrect = typedCorrectionEnabled()
+    if (!autoCorrect && !accidentalShiftEnabled()) return null
     val personalize = learningAllowed()
     val profanity = Appearance.prefs(this).getBoolean(KeyboardPreferences.PROFANITY, true)
     return backspace.correct(ic, delimiter, correctionLengths(language), beforeEdit, rangeAllowed = { text, start, end ->
         !queryOrAddress || KeyboardTextContext.isQueryWord(text, start, end)
     }) { input ->
-        val replacement = if (systemWords(language).protects(input.word)) null
-            else typedSuggestions.commitBoundary(language, input, personalize, profanity, space = value == "Пробел")
+        val normalized = normalizeAccidentalShift(input, ic, beforeEdit)
+        val ranked = if (!autoCorrect || systemWords(language).protects(input.word)) null
+            else typedSuggestions.commitBoundary(language, normalized, personalize, profanity, space = value == "Пробел")
+        val replacement = ranked ?: normalized.word.takeIf { it != input.word }
         replacement?.takeUnless { personalize && KeyboardLearning.ignored(this, it) }
     }
 }
@@ -296,7 +306,8 @@ private fun KeyboardService.correctTypedWord(value: String, ic: InputConnection,
 internal fun KeyboardService.prepareTypedBoundary(ic: InputConnection) {
     if (!typedCorrectionEnabled()) { typedSuggestions.discardBoundary(); return }
     val language = if (surface.russian) "ru" else "en"
-    val input = backspace.typedEvidence(ic) ?: run { typedSuggestions.discardBoundary(); return }
+    val raw = backspace.typedEvidence(ic) ?: run { typedSuggestions.discardBoundary(); return }
+    val input = normalizeAccidentalShift(raw, ic)
     if (systemWords(language).protects(input.word)) { typedSuggestions.discardBoundary(); return }
     if (input.word.length !in correctionLengths(language)) { typedSuggestions.discardBoundary(); return }
     typedSuggestions.prepareBoundary(language, if (language == "ru") input else input.copy(history = emptyList()),

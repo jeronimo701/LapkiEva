@@ -74,6 +74,7 @@ internal object KeyboardPreferences {
     const val SYMBOLS_PREFER_NUMBERS = "keyboard_symbols_prefer_numbers"
     const val GESTURE_DELETE = "gesture_delete"
     const val CAPITALS = "auto_capitals"
+    const val ACCIDENTAL_SHIFT = "fairy_accidental_shift_correction"
     const val PERIOD = "double_space_period"
     const val KEY_PRESS_PREVIEW = "key_press_preview"
     const val SYMBOL_HOLD_MS = "symbol_hold_ms"

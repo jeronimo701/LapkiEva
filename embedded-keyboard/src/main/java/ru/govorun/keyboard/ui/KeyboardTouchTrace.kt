@@ -63,6 +63,7 @@ internal fun KeyboardSurface.activate(value: String) {
             rebuild()
             return
         }
+        emojiPanel.kaomojiText(value)?.let { kaomojiAction(it); return }
         if (emojiHistoryAllowed) emojiPanel.record(value)
     }
     if (letterPunctuationLayout && (value == "." || value == ",")) letterPunctuationAction(value)

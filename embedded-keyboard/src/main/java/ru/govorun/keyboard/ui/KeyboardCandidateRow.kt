@@ -28,6 +28,9 @@ import ru.govorun.keyboard.Appearance
 import ru.govorun.keyboard.KeyboardTypography
 import ru.govorun.keyboard.Palette
 import ru.govorun.keyboard.R
+import ru.govorun.keyboard.KeyboardService
+import ru.govorun.keyboard.editor.SelectionWrapOffer
+import ru.govorun.keyboard.editor.applySelectionWrap
 
 internal const val MAX_KEYBOARD_SUGGESTIONS = 8
 
@@ -39,7 +42,7 @@ internal class KeyboardCandidateRow(private val context: Context, private val st
     private val choose: (String) -> Unit, private val restore: () -> Unit, private val forget: (String) -> Unit,
     private val addDictionaryWord: () -> Unit) {
     private data class State(val words: List<String>, val alternate: String?, val gestureAlternatives: List<String>, val recommendation: String?,
-        val dictionaryWord: String?, val showAddWord: Boolean, val mode: Int, val palette: Palette, val face: Typeface, val scale: Float, val unit: Float)
+        val dictionaryWord: String?, val showAddWord: Boolean, val wrap: SelectionWrapOffer?, val mode: Int, val palette: Palette, val face: Typeface, val scale: Float, val unit: Float)
     private data class Item(val label: String, val suggestion: Boolean = false, val recommended: Boolean = false,
         val hold: (() -> Unit)? = null, val icon: Int? = null, val description: String? = null, val action: () -> Unit)
     private data class Style(val suggestion: Boolean, val recommended: Boolean, val icon: Int?, val palette: Palette,
@@ -50,6 +53,7 @@ internal class KeyboardCandidateRow(private val context: Context, private val st
     private val styles = ArrayList<Style?>(MAX_KEYBOARD_SUGGESTIONS)
     private var animateWordLayout = false
     private var previousViewportWidth = 0
+    private var pressedWrap: SelectionWrapOffer? = null
     val scroll = object : HorizontalScrollView(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val cap = MeasureSpec.getSize(widthMeasureSpec)
@@ -147,17 +151,27 @@ internal class KeyboardCandidateRow(private val context: Context, private val st
         view.visibility = View.INVISIBLE
     }
     val populated: Boolean get() = items.isNotEmpty() || addWordButton.visibility == View.VISIBLE
+    val wrapping: Boolean get() = state?.mode == 3
 
     fun render(words: List<String>, alternate: String?, gestureAlternatives: List<String>, recommendation: String?, recovery: Boolean,
-        hidden: Boolean, palette: Palette, unit: Float, dictionaryWord: String?, showAddWord: Boolean) {
-        val mode = if (hidden) 0 else if (recovery) 2 else if (words.isNotEmpty() || showAddWord) 1 else 0
+        hidden: Boolean, palette: Palette, unit: Float, dictionaryWord: String?, showAddWord: Boolean,
+        wrap: SelectionWrapOffer? = null) {
+        val mode = if (hidden && wrap == null) 0 else if (wrap != null) 3 else if (recovery) 2 else if (words.isNotEmpty() || showAddWord) 1 else 0
         val next = State(if (mode == 1) words.take(MAX_KEYBOARD_SUGGESTIONS) else emptyList(), alternate, gestureAlternatives, recommendation,
-            dictionaryWord, showAddWord, mode, palette, KeyboardTypography.interfaceTypeface(context),
+            dictionaryWord, showAddWord, wrap, mode, palette, KeyboardTypography.interfaceTypeface(context),
             context.resources.configuration.fontScale, unit)
         if (next == state) return
+        if (state?.wrap != next.wrap) pool.forEach { it.cancelPendingInputEvents(); it.isPressed = false }
         state = next
         when (mode) {
             1 -> showWords()
+            3 -> {
+                val offer = requireNotNull(wrap)
+                display(offer.pairs.map { pair ->
+                    Item(pair.label, description = "Обрамить выделенное: " + pair.label,
+                        action = { (context as? KeyboardService)?.applySelectionWrap(offer, pair) })
+                })
+            }
             2 -> display(listOf(Item("Вернуть текст", action = restore)))
             else -> display(emptyList())
         }
@@ -200,6 +214,20 @@ internal class KeyboardCandidateRow(private val context: Context, private val st
             val button = Button(context).apply {
                 isAllCaps = false; maxLines = 1; minWidth = 0; minimumWidth = 0
                 letterSpacing = 0f; gravity = Gravity.CENTER; includeFontPadding = false
+                setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> pressedWrap = state?.wrap
+                        android.view.MotionEvent.ACTION_UP -> {
+                            if (pressedWrap != state?.wrap && (pressedWrap != null || state?.wrap != null)) {
+                                pressedWrap = null
+                                return@setOnTouchListener true
+                            }
+                            pressedWrap = null
+                        }
+                        android.view.MotionEvent.ACTION_CANCEL -> pressedWrap = null
+                    }
+                    false
+                }
                 setOnClickListener { items.getOrNull(position)?.action?.invoke() }
                 setOnLongClickListener { items.getOrNull(position)?.hold?.let { it(); true } ?: false }
                 addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->

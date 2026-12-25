@@ -1,4 +1,4 @@
-# Сборка LapkiEva 1.1.18
+# Сборка LapkiEva 1.1.19
 
 Java 17, Gradle Wrapper 9.6.0, Android SDK 37.1, NDK 28.2.13676358, AGP 9.3.1, Kotlin 2.4.21, Rust target aarch64-linux-android и Python 3. Установите SDK/NDK и Rust отдельно, локальный `local.properties` не входит в архив. Первая сборка получает зависимости из Google Maven, Maven Central и Gradle Plugin Portal.
 
@@ -23,3 +23,7 @@ java -cp /tmp/lapki-policy ru.nanospora.fairykeyboard.SpeechModelsPolicyTest
 
 
 Подписанный APK: 93 716 425 байт (89,37 МиБ), SHA-256 `d2347631bb1cbc64e462c0a0e1995f7bab66eaa4ea5fdb6ac8aafe4623b11514`. Сертификат прежний: `3a37ea3125032361ce32634241611cc217f7b167369487be575abf166db62d24`; подпись APK v3 и zipalign проверены.
+
+
+## 1.1.19
+Same release build, native cache verified by SHA-256. AndroidManifest.xml is the only ZIP member changed between the tested test6 and 1.1.19 unsigned APK. For exact build verification use :fairy:verifyKeyboardRelease and SHA256SUMS.txt. See QA-LapkiEva-1.1.19.md.

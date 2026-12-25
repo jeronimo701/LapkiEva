@@ -183,7 +183,8 @@ internal fun KeyboardHeader.renderPanel(p: Palette,words: List<String>,status: S
     recordingBar.render(phase)
     bird.view.alpha = if (blocked) 0.38f else 1f
     suggestions.render(words, alternateSpelling, gestureAlternatives, recommendation, recovery,
-        active || compact || editMode == KeyboardContextualEdit.SELECTED, p, u, dictionaryWord, showAddWord)
+        active || compact || editMode == KeyboardContextualEdit.SELECTED, p, u, dictionaryWord, showAddWord,
+        wrapOffer?.takeUnless { active || compact || blocked })
     updateVoiceControls()
     if (floating) {
         dictationButton.background = null

@@ -131,6 +131,8 @@ internal class BackspaceEditing {
     private var firstTapTime: Long? = null
     private var rapidPair = false
     private var rapidRun = false
+    private var manualShiftIndex = -1
+    private var autoInitial = false
 
     var lastLetterTap: Long? = null
         private set
@@ -177,6 +179,8 @@ internal class BackspaceEditing {
         val adjacentWord: Boolean = false,
         val rapidRun: Boolean = false,
         val afterComma: Boolean = false,
+        val manualShiftIndex: Int = -1,
+        val automaticInitial: Boolean = false,
     )
 
     fun typedEvidence(connection: InputConnection): TypedEvidence? {
@@ -190,7 +194,7 @@ internal class BackspaceEditing {
 
     fun type(connection: InputConnection, text: String, enabled: Boolean, neighbor: Char? = null,
         options: List<TypedLexicon.TapOption> = emptyList(), tapTime: Long? = null, inBatch: Boolean = false,
-        beforeEdit: SurroundingText? = null, rapid: Boolean = false, leadingSpace: Boolean = false): Boolean {
+        beforeEdit: SurroundingText? = null, rapid: Boolean = false, leadingSpace: Boolean = false, manualShift: Boolean = false, automaticInitial: Boolean = false): Boolean {
         val appended = if (rapid && !leadingSpace && enabled && inBatch && beforeEdit == null)
             composing.appendRapidLetterInBatch(connection, text) else null
         val accepted = appended ?: if (inBatch) composing.typeInBatch(connection, text, enabled, beforeEdit, leadingSpace) else composing.type(connection, text, enabled)
@@ -199,8 +203,9 @@ internal class BackspaceEditing {
             rapidRun = if (typed.isEmpty()) tapTime != null else rapidRun &&
                 lastLetterTap?.let { tapTime != null && tapTime - it in 1L..160L } == true
             lastLetterTap = tapTime
-            if (typed.isEmpty()) firstTapTime = tapTime
+            if (typed.isEmpty()) { firstTapTime = tapTime; autoInitial = automaticInitial }
             if (typed.length == 1) rapidPair = firstTapTime?.let { tapTime != null && tapTime - it in 0L..160L } == true
+            if (manualShift) manualShiftIndex = if (manualShiftIndex == -1) typed.length else -2
             typed.append(text)
             neighbors.add(neighbor)
             taps.add(options)
@@ -215,7 +220,7 @@ internal class BackspaceEditing {
 
     private fun correctionEvidence(word: String, history: ru.govorun.input.WordComposition.WordHistory): TypedEvidence {
         if (!word.contentEquals(typed)) return TypedEvidence(word, emptyList(), history.words, emptyList(), adjacentWord = history.adjacent, afterComma = history.afterComma)
-        return TypedEvidence(word, neighbors.toList(), history.words, taps.toList(), typed.length == 2 && rapidPair, history.adjacent, typed.length >= 3 && rapidRun, history.afterComma)
+        return TypedEvidence(word, neighbors.toList(), history.words, taps.toList(), typed.length == 2 && rapidPair, history.adjacent, typed.length >= 3 && rapidRun, history.afterComma, manualShiftIndex, autoInitial)
     }
 
     fun discardLearningPrefix(word: String) {
@@ -230,6 +235,8 @@ internal class BackspaceEditing {
         lastLetterTap = null
         rapidPair = false
         rapidRun = false
+        manualShiftIndex = -1
+        autoInitial = false
     }
 
     fun supportsWords(info: EditorInfo?, privateMode: Boolean): Boolean {

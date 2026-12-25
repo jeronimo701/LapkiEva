@@ -68,7 +68,7 @@ class FairyApp : Application(), EmbeddedVoiceProvider {
     override val keyboardControlsOnLeft get() = Appearance.prefs(this).getBoolean("fairy_tools_left", false)
     override fun compactKeyboardOnVolumeHold() = false
     override val keyboardEditMinimumCharacters get() = 1
-    override val keyboardEditMaximumCharacters get() = 540
+    override val keyboardEditMaximumCharacters get() = LlmEditChunks.MAX_TOTAL
     private fun hasPersonalRules() = LapkiDictationSettings.personalRules(this).isNotBlank()
     override val keyboardSmartEditsAvailable get() = hasPersonalRules() || SharedTextEdits.supported() || FairyModelLink.available(this)
     override fun keyboardEditStyleAvailable(style: String?): Boolean =
@@ -80,9 +80,9 @@ class FairyApp : Application(), EmbeddedVoiceProvider {
         KeyboardEditStyle("FRIENDLY", "Дружелюбно"),
         KeyboardEditStyle("CLEAN", "Без слов-паразитов"),
         KeyboardEditStyle("CUSTOM", "Свои правила"),
-        KeyboardEditStyle("BIBLICAL", "Библейский"),
-        KeyboardEditStyle("YODA", "Йода"),
-        KeyboardEditStyle("STONE", "Каменный век"),
+        KeyboardEditStyle("BIBLICAL", QwenCustomStyles.name(this, "BIBLICAL")),
+        KeyboardEditStyle("YODA", QwenCustomStyles.name(this, "YODA")),
+        KeyboardEditStyle("STONE", QwenCustomStyles.name(this, "STONE")),
         KeyboardEditStyle("RU_TO_EN", "Перевести на английский"),
         KeyboardEditStyle("EN_TO_RU", "Перевести на русский"),
     )

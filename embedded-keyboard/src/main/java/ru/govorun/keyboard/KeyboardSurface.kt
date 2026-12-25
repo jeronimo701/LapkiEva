@@ -45,6 +45,7 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
     internal val zonedCursor: ((Int, Boolean) -> Unit)? = null) : View(context) {
     internal val letterPunctuationLayout: Boolean
         get() = page == KeyboardPage.LETTERS && !numeric && !emoji && !compact
+    internal var kaomojiAction: (String) -> Unit = {}
     internal var fairyPair: android.view.MotionEvent? = null
     internal var fairyPairId = -1
     internal var fairyPairScroll = false

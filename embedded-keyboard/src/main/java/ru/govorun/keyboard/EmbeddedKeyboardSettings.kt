@@ -71,7 +71,7 @@ class SetupActivity : ComponentActivity() {
         val vibration: Boolean, val dictationVibration: Boolean, val vibrationBlock: KeyboardVibrationBlock?,
         val learning: Boolean, val wordSwipe: Boolean, val letterSwipeDelete: Boolean, val twoFingerScroll: Boolean, val trail: TrailStyle,
         val portraitHeight: Int, val landscapeHeight: Int, val automaticBottom: Boolean, val manualBottom: Int, val bottomCompression: Int, val font: Int, val weight: Int, val spaceGestures: Boolean, val gestureDelete: Boolean, val autoCaps: Boolean,
-        val doubleSpacePeriod: Boolean, val longPressDigits: Boolean, val symbolHints: Boolean,
+        val accidentalShift: Boolean, val doubleSpacePeriod: Boolean, val longPressDigits: Boolean, val symbolHints: Boolean,
         val keyPressPreview: Boolean, val sound: Boolean,
         val suggestions: Boolean, val typedSuggestions: Boolean, val autoCorrect: Boolean, val neuralNext: Boolean,
         val neuralIdle: Boolean, val neuralIdleSeconds: Int,
@@ -143,7 +143,7 @@ class SetupActivity : ComponentActivity() {
         KeyboardPreferences.automaticBottom(prefs), KeyboardPreferences.manualBottom(prefs), KeyboardPreferences.bottomCompression(prefs), prefs.getInt(KeyboardPreferences.FONT, 0),
         KeyboardTypography.weight(this),
         KeyboardPreferences.spaceGesturesEnabled(prefs), prefs.getBoolean(KeyboardPreferences.GESTURE_DELETE, true),
-        prefs.getBoolean(KeyboardPreferences.CAPITALS, true), KeyboardPreferences.doubleSpacePeriod(prefs),
+        prefs.getBoolean(KeyboardPreferences.CAPITALS, true), prefs.getBoolean(KeyboardPreferences.ACCIDENTAL_SHIFT, false), KeyboardPreferences.doubleSpacePeriod(prefs),
         prefs.getBoolean(KeyboardPreferences.LONG_PRESS_DIGITS, true), KeyboardPreferences.symbolHints(prefs),
         KeyboardPreferences.keyPressPreviewEnabled(prefs),
         prefs.getBoolean(KeyboardPreferences.SOUND, false),
@@ -533,6 +533,8 @@ class SetupActivity : ComponentActivity() {
                 divider()
                 toggle("Исправлять опечатки", values.autoCorrect) { save { putBoolean(KEY_AUTO_CORRECT, it) } }
                 divider()
+                toggle("Исправлять случайный Shift", values.accidentalShift, summary = "Ввод русских слов: одиночная случайная заглавная внутри слова перед проверкой орфографии. Имена, акронимы и сохранённые написания не меняются.") { save { putBoolean(KeyboardPreferences.ACCIDENTAL_SHIFT, it) } }
+                divider()
                 toggle("Точка по двойному пробелу", values.doubleSpacePeriod) { save { putBoolean(KeyboardPreferences.PERIOD, it) } }
             }
             group("Подсказки") {
@@ -555,6 +557,11 @@ class SetupActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+            group("Обрамление выделенного текста") {
+                var wrapExpanded by rememberSaveable { mutableStateOf(false) }
+                FeedSectionHeader("Настроить пары", expanded = wrapExpanded, onToggle = { wrapExpanded = !wrapExpanded })
+                if (wrapExpanded) { divider(); KeyboardWrapSettings(prefs) }
             }
             group("Дополнительно") { sectionRow(Section.PERSONAL, open) }
         }
