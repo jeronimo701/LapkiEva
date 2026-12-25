@@ -58,6 +58,19 @@ internal fun KeyboardHeader.updateVoiceControls() {
     val showContextualEdit = !full || editMode != KeyboardContextualEdit.NONE
     val showEdit = showContextualEdit && expanded && !showRecordingControls && !showRestore && (!showCommands || hasEditHistory)
     compactEditButton.visibility = if (showEdit) VISIBLE else GONE
+    val prefs = Appearance.prefs(context)
+    val recent = full && expanded && !rail && !showRestore && !showCommands && !showAutofill && !tools.editState().pending &&
+        (prefs.getBoolean(KeyboardDictationActions.TRANSLATE, true) || prefs.getBoolean(KeyboardDictationActions.NOTE, true)) && tools.hasRecentDictation()
+    translatedButton.visibility = if (recent && prefs.getBoolean(KeyboardDictationActions.TRANSLATE, true)) VISIBLE else GONE
+    dictatedNoteButton.visibility = if (recent && prefs.getBoolean(KeyboardDictationActions.NOTE, true)) VISIBLE else GONE
+    val mark = showRecordingControls && tools.canMarkRecording()
+    recordingNoteButton.visibility = if (mark) VISIBLE else GONE
+    if (mark) {
+        val selected = tools.recordingMarked()
+        recordingNoteButton.isSelected = selected
+        recordingNoteButton.contentDescription = if (selected) "Аудио и текст будут сохранены. Нажмите, чтобы отменить" else "Запомнить аудио и текст"
+        buttonStyle?.first?.let { tintDictationAction(recordingNoteButton, it, selected) }
+    }
     commandBar.setToolsVisible(showCommands)
     buttonStyle?.first?.let { commandBar.update(full && !rail, it) }
     candidateStrip.visibility = when {
@@ -78,7 +91,7 @@ internal fun KeyboardHeader.updateVoiceControls() {
         collapseButton.contentDescription = panelAction
         collapseButton.setImageResource(if (compactMode) R.drawable.ic_keyboard else R.drawable.ic_keyboard_tools)
     }
-    collapseButton.visibility = if (expanded && (compactMode || full && hasCommands)) VISIBLE else GONE
+    collapseButton.visibility = if (!(compactMode && mark) && expanded && (compactMode || full && hasCommands)) VISIBLE else GONE
     deleteButton.visibility = if (expanded && compactMode) VISIBLE else GONE
     editorActionButton.visibility = if (expanded && compactMode) VISIBLE else GONE
     editorActionButton.isEnabled = !active || canConfirm()

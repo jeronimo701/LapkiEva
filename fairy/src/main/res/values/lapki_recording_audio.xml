@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lapki_pause_music">Приостанавливать музыку во время записи</string>
+    <string name="lapki_pause_music_summary">Совместимый плеер встанет на паузу до конца записи. Если музыка уже на паузе, Лапки её не запустят.</string>
+    <string name="lapki_recording_channel">Голосовой ввод</string>
+    <string name="lapki_recording_notification">Лапки записывают диктовку</string>
+</resources>

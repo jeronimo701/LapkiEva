@@ -39,8 +39,10 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
     internal val englishSpaceBias: (Char) -> Float = { 0f },
     internal val suppressGlobe: (Long) -> Boolean = { false },
     internal val lastLetterTapTime: () -> Long? = { null },
+    internal val typedLetterCount: () -> Int = { 0 },
     internal val fairyPageScroll: (Int) -> Unit = {},
-    internal val letterPunctuationAction: (String) -> Unit = action) : View(context) {
+    internal val letterPunctuationAction: (String) -> Unit = action,
+    internal val zonedCursor: ((Int, Boolean) -> Unit)? = null) : View(context) {
     internal val letterPunctuationLayout: Boolean
         get() = page == KeyboardPage.LETTERS && !numeric && !emoji && !compact
     internal var fairyPair: android.view.MotionEvent? = null
@@ -143,9 +145,9 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
     internal var spaceCursorBlocked = false
     internal var spaceLanguageSwipeForTouch = false
     internal val cursorFeedback get() = !spaceCursorBlocked &&
-        (movedSpace || spaceLanguageSwipeForTouch && spaceCursor.holding)
+        (movedSpace || cursorEnabledForTouch && spaceCursor.holding)
     internal val spaceCursorHold = Runnable {
-        if (spaceLanguageSwipeForTouch && !swiping && spaceCursor.showHoldHint()) invalidate()
+        if (cursorEnabledForTouch && !spaceCursorBlocked && !swiping && spaceCursor.showHoldHint()) invalidate()
     }
     internal var pendingDelete = false
     internal val deleteDrag = WordDeleteDrag()
@@ -162,6 +164,14 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
     internal var keyLabelScale = 1f
         private set
     private var windowHeightPx = 0
+    // Width before the user's horizontal squeeze. Preserve the same vertical grid.
+    private var gridSizingWidthPx = 0
+
+    internal fun updateGridSizingWidth(widthPx: Int) {
+        if (gridSizingWidthPx == widthPx) return
+        gridSizingWidthPx = widthPx
+        requestLayout()
+    }
     internal var baseGrid = KeyboardGeometry.grid(resources, false, width, windowHeightPx)
         private set
     internal val firstRowInset get() = baseGrid.firstFace - baseGrid.faceInset * rowScale
@@ -220,7 +230,8 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
             return
         }
         val prefs = Appearance.prefs(context)
-        val grid = KeyboardGeometry.grid(resources, numberRow, width, windowHeightPx)
+        val verticalSizingWidth = gridSizingWidthPx.takeIf { it > 0 } ?: width
+        val grid = KeyboardGeometry.grid(resources, numberRow, verticalSizingWidth, windowHeightPx)
         val percent = KeyboardPreferences.profileHeight(prefs, KeyboardPreferences.profile(resources.configuration))
         val requestedScale = KeyboardHeight.scale(percent)
         val toolbar = if (emoji) emojiToolbarHeight + searchResultsHeight else 0
@@ -329,6 +340,7 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
     internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     internal var recentLetterAtDown = false
     internal var lastLetterReleaseTime: Long? = null
+    internal var deferredLetterSwipe = false
     internal val spaceFollowsLetter get() = lastLetterReleaseTime?.let {
         typingDownTime - it in 0L until SpaceCursorGesture.TYPING_GUARD_MS
     } == true

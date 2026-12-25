@@ -1,0 +1,9 @@
+GigaAM v4 RNNT / GigaAM-Dev (IT), optional downloadable parts only.
+Original implementation (MIT): https://github.com/amidexe/govorun-lite/tree/v2.2.112
+Source APK v2.2.112 SHA256 9926b4d32dabc5a2019b1c56de2fe8ffeb26f7c5437bc18e85b6a28f7ce980a4.
+GigaAM-Dev community MIT fine-tune: https://huggingface.co/alesha-pro/GigaAM-Dev-GGUF
+Experimental derived ONNX decoder: https://github.com/amidexe/govorun-lite/pull/45
+Pinned commit: 169064c82fdb296b634eeef78913e2e2145711a5
+Only model parts are range-downloaded and hash validated; original APK is never installed.
+The optional IT model can overcorrect ambiguous ordinary speech; manual switch only.
+

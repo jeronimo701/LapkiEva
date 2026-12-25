@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.zip.ZipFile
 import java.util.zip.ZipEntry
 
@@ -6,15 +7,44 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// Opt-in until signed Android Qwen 2B quality and cancellation pass. No automatic fetch.
+val lapkiLlamaSrc = providers.gradleProperty("lapkiLlamaSrc").orNull
+val rnntRuntime = file("libs/onnxruntime-android.aar")
+check(rnntRuntime.isFile && MessageDigest.getInstance("SHA-256").digest(rnntRuntime.readBytes())
+    .joinToString("") { "%02x".format(it.toInt() and 255) } ==
+    "01518867f78241138b6aa25925802e843a4fa9085af8d303d49e35bbb52aff4d") {
+    "Unexpected ONNX runtime; use pinned 1.28.2 archive"
+}
 android {
+    ndkVersion = "28.2.13676358"
+    if (lapkiLlamaSrc != null) {
+        val pinned = file(lapkiLlamaSrc)
+        val header = pinned.resolve("include/llama.h")
+        check(header.isFile) { "Missing reviewed llama.cpp b13032 sources" }
+        val hash = MessageDigest.getInstance("SHA-256").digest(header.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(hash == "c959c06ffe64453f92101420bcd152dae5874a7751232b84679bb637322580a0") {
+            "Unexpected llama.cpp header: use reviewed b13032 / 845648f8a0a74c018feeb2209df046b16cb7522a"
+        }
+        externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    }
     namespace = "ru.nanospora.fairykeyboard"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "ru.nanospora.fairykeyboard"
         minSdk = 31
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.1.0"
+        if (lapkiLlamaSrc != null) {
+            externalNativeBuild { cmake {
+                arguments += "-DEVA_LLAMA_SRC="+file(lapkiLlamaSrc).absolutePath.replace('\\','/')
+                arguments += "-DANDROID_STL=c++_static"
+            } }
+            // The product APK is ARM64; allow the existing x86_64 QA AVD only when not ARM-only.
+            ndk { abiFilters += if (providers.gradleProperty("lapkiArm64").orNull == "true")
+                listOf("arm64-v8a") else listOf("arm64-v8a","x86_64") }
+        }
+        versionCode = 35
+        versionName = "1.1.17"
         if (providers.gradleProperty("lapkiArm64").orNull == "true") { ndk { abiFilters += "arm64-v8a" } }
     }
     compileOptions {
@@ -23,12 +53,17 @@ android {
     }
     // TypingCompletionData mmap()s .rup assets through AssetManager.openFd.
     androidResources { noCompress += listOf("onnx", "rup") }
+    // The S2 CPU backend loader requires nativeLibraryDir entries, also used by upstream.
+    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.pickFirsts += "lib/x86/libonnxruntime.so"
     buildFeatures { compose = true }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 val execuTorchArchive: File by rootProject.extra
 dependencies {
     implementation(files("libs/sherpa-onnx.aar"))
+    implementation(files("libs/onnxruntime-android.aar"))
+    implementation("org.apache.commons:commons-compress:1.27.1")
     implementation(project(":embedded-keyboard"))
     implementation(project(":product-ui"))
     implementation("androidx.activity:activity-compose:1.13.0")

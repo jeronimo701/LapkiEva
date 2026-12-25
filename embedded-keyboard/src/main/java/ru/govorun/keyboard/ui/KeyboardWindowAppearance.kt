@@ -22,6 +22,7 @@ import kotlin.math.roundToInt
 import ru.govorun.keyboard.Appearance
 import ru.govorun.keyboard.KeyboardGeometry
 import ru.govorun.keyboard.KeyboardHeader
+import ru.govorun.keyboard.KeyboardSurface
 import ru.govorun.keyboard.Palette
 
 // Every refresh used to allocate a new transparent drawable and re-layout the window.
@@ -169,6 +170,7 @@ internal fun applyKeyboardWindowLayout(root: View, surface: View?, header: View?
     val profile = KeyboardPreferences.profile(root.resources.configuration)
     val pct = KeyboardPreferences.profileWidth(Appearance.prefs(root.context), profile)
     val available = (width - left - right - originalLeftMargin - originalRightMargin).coerceAtLeast(0)
+    (surface as? KeyboardSurface)?.updateGridSizingWidth(if (!compact && !floating) available else 0)
     val squeeze = if (!compact && !floating) (available * (100 - pct) / 200f).roundToInt() else 0
     val leftMargin = originalLeftMargin + squeeze
     val rightMargin = originalRightMargin + squeeze

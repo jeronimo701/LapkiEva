@@ -134,8 +134,11 @@ private fun KeyboardService.startSwipe(request: SwipeRequest) {
             val alternatives = if (lookup) words.filter { candidate -> displayed.none { it.equals(candidate, true) } }
                 .sortedBy { suggestionFilter.demoted(it) } else emptyList()
             val formatted = displayed.map(::format).distinct()
-            val inserted = prefix.text + formatted.first()
+            val chosenText = formatted.first()
+            val smartSpace = prefix.text.isEmpty() && chosenText.firstOrNull()?.isLetter() == true && hasSmartPunctuation(ic)
+            val inserted = (if (smartSpace) " " else prefix.text) + chosenText
             if (ic.commitText(inserted, 1)) {
+                smartPunctuation = null
                 typedSuggestions.cancel()
                 pendingTypedSuggestions = false
                 reviseWord = false

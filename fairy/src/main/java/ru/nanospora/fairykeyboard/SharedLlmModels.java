@@ -5,6 +5,9 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -14,6 +17,7 @@ import java.util.List;
 final class SharedLlmModels {
  private static final String PACKAGE = "ru.nanospora.evabag";
  private static final String AUTHORITY = PACKAGE + ".models";
+ private static final String PERMISSION = PACKAGE + ".permission.READ_MODELS";
  private static final Uri ROOT = Uri.parse("content://" + AUTHORITY);
  private SharedLlmModels() {}
  enum Model {
@@ -31,6 +35,8 @@ final class SharedLlmModels {
   var pm=c.getPackageManager();
   var provider=pm.resolveContentProvider(AUTHORITY,0);
   return provider!=null && PACKAGE.equals(provider.packageName)
+      && PERMISSION.equals(provider.readPermission)
+      && c.checkSelfPermission(PERMISSION)==PackageManager.PERMISSION_GRANTED
       && pm.checkSignatures(c.getPackageName(), PACKAGE)==PackageManager.SIGNATURE_MATCH;
  }
  static List<Model> ready(Context c) {
@@ -57,15 +63,24 @@ final class SharedLlmModels {
    for(var model:ready)if(model.id.equals(preferred))return model;
    return null; // Never silently substitute for an explicitly selected text model.
   }
-  for(var model:Model.values())if(ready.contains(model))return model;
-  return null;
+  return ready.contains(Model.QWEN_2)?Model.QWEN_2:null;
  }
  static ParcelFileDescriptor open(Context c,Model model)throws IOException {
   if(!verified(c))throw new SecurityException("Model provider signature mismatch");
   var fd=c.getContentResolver().openFileDescriptor(model.uri(),"r");
   if(fd!=null){
-   if(fd.getStatSize()==model.bytes)return fd;
-   fd.close();
+   boolean accepted=false;
+   try{
+    int flags=Os.fcntlInt(fd.getFileDescriptor(),OsConstants.F_GETFL,0);
+    var file=Os.fstat(fd.getFileDescriptor());
+    accepted=DirectLlmRoute.safeDescriptor((flags&OsConstants.O_ACCMODE)==OsConstants.O_RDONLY,
+       OsConstants.S_ISREG(file.st_mode),file.st_size,model.bytes);
+    if(accepted)return fd;
+   }catch(ErrnoException invalid){
+    throw new IOException("Invalid model descriptor",invalid);
+   }finally{
+    if(!accepted)fd.close();
+   }
   }
   throw new FileNotFoundException("Shared model is not installed or incomplete");
  }

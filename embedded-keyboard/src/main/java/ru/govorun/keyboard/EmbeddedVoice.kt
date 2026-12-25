@@ -95,6 +95,8 @@ interface EmbeddedVoice : AutoCloseable {
     fun prepare(editor: Long)
     fun discardPreparation()
     fun start(editor: Long, fixture: ByteArray? = null, trigger: DictationTrigger = DictationTrigger.TAP)
+    val itDictationState: Int? get() = null
+    fun toggleItDictation(): Boolean = false
     val dictationStylingEnabled: Boolean? get() = null
     val displayedDictationStyling: Boolean? get() = dictationStylingEnabled
     val dictationStyleBlock: String? get() = null

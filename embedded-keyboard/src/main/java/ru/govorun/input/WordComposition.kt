@@ -9,7 +9,7 @@ import android.view.inputmethod.SurroundingText
 
 /** Tracks ordinary taps and the last suggestion verified at the same editor caret. */
 class WordComposition {
-    internal data class WordHistory(val words: List<String> = emptyList(), val adjacent: Boolean = false)
+    internal data class WordHistory(val words: List<String> = emptyList(), val adjacent: Boolean = false, val afterComma: Boolean = false)
     private data class Owner(val connection: InputConnection, val end: Int, val fresh: Boolean = false,
         val history: WordHistory = WordHistory(), val afterBackspace: Boolean = false,
         val clearRight: Boolean = false, val rapidFrom: Int? = null, val followsCommittedSpace: Boolean = false)
@@ -147,8 +147,14 @@ class WordComposition {
     }
 
     internal fun typeInBatch(connection: InputConnection, text: String, enabled: Boolean,
-        beforeEdit: SurroundingText? = null): Boolean {
+        beforeEdit: SurroundingText? = null, leadingSpace: Boolean = false): Boolean {
         offered = null
+        if (leadingSpace) {
+            if (!finish(connection)) return false
+            val accepted = connection.commitText(" $text", 1)
+            if (accepted && enabled) reopenInBatch(connection, fresh = true)
+            return accepted
+        }
         val letters = text.isNotEmpty() && text.codePoints().allMatch(Character::isLetter)
         val current = owner
         // Letters are inserted at the editor's actual caret. Correction validates the live word separately.
@@ -364,7 +370,8 @@ class WordComposition {
             val words = historyWords.findAll(before, boundary + 1)
                 .filterNot { clipped && boundary < 0 && it.range.first == 0 }
                 .map { it.value }.toList().takeLast(2)
-            return WordHistory(words, before.lastOrNull { !it.isWhitespace() }?.isLetter() == true)
+            val previous = before.lastOrNull { !it.isWhitespace() }
+            return WordHistory(words, previous?.isLetter() == true, previous == ',')
         }
 
         /** Use Android's composing replacement atomically, never delete the original first. */

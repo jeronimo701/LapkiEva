@@ -119,6 +119,37 @@ object EditorOps {
         return start
     }
 
+    data class ZonedMove(val original: Pair<Int, Int>, val selected: Pair<Int, Int>, val focus: Int, val anchor: Int?)
+
+    fun stepCursor(ic: InputConnection, steps: Int, expected: Pair<Int, Int>?, previousFocus: Int?,
+                   selecting: Boolean, previousAnchor: Int?): ZonedMove? {
+        val e = ru.govorun.input.EditorCommands.surrounding(ic, 4096, 4096) ?: return null
+        val text = e.text.toString()
+        val from = (e.selectionStart + e.offset) to (e.selectionEnd + e.offset)
+        if (expected != null && expected != from && expected != (from.second to from.first)) return null
+        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT); iterator.setText(text)
+        val start = previousFocus?.minus(e.offset) ?: e.selectionEnd
+        if (start !in 0..text.length) return null
+        var position = if (iterator.isBoundary(start)) start else iterator.preceding(start)
+        val anchor = if (selecting) previousAnchor ?: (position + e.offset) else null
+        repeat(steps.coerceIn(-64, 64).let { kotlin.math.abs(it) }) {
+            val next = if (steps < 0) iterator.preceding(position) else iterator.following(position)
+            if (next != BreakIterator.DONE) position = next
+        }
+        val focus = position + e.offset
+        // A backward range is intentional: editors scroll to the focus (second
+        // endpoint), not the anchor. Sorting here keeps the right edge in view.
+        val selected = (anchor ?: focus) to focus
+        if (selected == from || selected == expected && selected == (from.second to from.first)) {
+            return ZonedMove(from, selected, focus, anchor)
+        }
+        // Some editors reject reversed ranges. Preserve their existing selection
+        // support without losing track of the focus kept by the gesture.
+        val accepted = ic.setSelection(selected.first, selected.second) ||
+            selected.first > selected.second && ic.setSelection(selected.second, selected.first)
+        return if (accepted) ZonedMove(from, selected, focus, anchor) else null
+    }
+
     data class CursorMove(val anchor: Pair<Int, Int>, val to: Pair<Int, Int>)
     fun move(ic: InputConnection, steps: Int, expected: Pair<Int, Int>?, origin: Int? = null): CursorMove? {
         val e = ru.govorun.input.EditorCommands.surrounding(ic, 4096, 4096) ?: return null

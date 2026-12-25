@@ -29,6 +29,9 @@ internal fun KeyboardSurface.beginBottomGesture(e: MotionEvent) {
     spaceLanguageSwipeForTouch = cursorEnabledForTouch && key != null && supportsSpaceLanguageSwipe(key.value) &&
         e.y in (key.rect.top + keyFaceInset(key))..(key.rect.bottom - keyFaceInset(key))
     spaceCursor.reset(if (cursorEnabledForTouch) SpaceCursorGesture.HOLD_DELAY_MS else 0L)
+    spaceCursor.zones = CursorZones(prefs.getInt(CursorZones.EDGE, 15),
+        prefs.getInt(CursorZones.SEAM, 30), prefs.getInt(CursorZones.GAP, 5))
+    spaceCursor.lastX = e.x
     spaceTraceCeiling = Float.POSITIVE_INFINITY
     seamLetter = null
     seamSpace = null
@@ -120,7 +123,7 @@ private fun KeyboardSurface.moveSpaceSample(x: Float, y: Float, time: Long, down
     val spaceTop = key.rect.top + keyFaceInset(key)
     if (spaceLanguageSwipeForTouch) {
         if (spaceCursor.startedBeforeHold(dx, y - downY, touchSlop, elapsed) != false) return null
-    } else if (spaceCursor.aboveTrackingArea(y, spaceTop, movedSpace)) {
+    } else if (zonedCursor == null && spaceCursor.aboveTrackingArea(y, spaceTop, movedSpace)) {
         spaceCursorBlocked = true
         spaceAbandoned = true
         return null
@@ -128,13 +131,46 @@ private fun KeyboardSurface.moveSpaceSample(x: Float, y: Float, time: Long, down
     if (!movedSpace) {
         if (spaceLanguageSwipeForTouch) {
             if (maxOf(abs(dx), abs(y - downY)) < touchSlop) return null
-        } else if (abs(dx) < spaceCursor.cellPixels || elapsed < spaceCursor.holdDelayMs || spaceFollowsLetter) {
+        } else if ((if (zonedCursor != null) maxOf(abs(dx), abs(y - downY)) < touchSlop else abs(dx) < spaceCursor.cellPixels) ||
+            elapsed < spaceCursor.holdDelayMs || spaceFollowsLetter) {
             return null
         }
         movedSpace = true
         handler.removeCallbacks(alternate)
     }
-    return spaceCursor.offset(dx)
+    val callback = zonedCursor ?: return spaceCursor.offset(dx)
+    val left = keys.minOfOrNull { it.rect.left } ?: 0f
+    val right = keys.maxOfOrNull { it.rect.right } ?: width.toFloat()
+    val zone = spaceCursor.zones.hit((x - left) / (right - left).coerceAtLeast(1f),
+        (y - spaceTop) / key.rect.height().coerceAtLeast(1f))
+    val previous = spaceCursor.zone
+    if (zone != previous) {
+        handler.removeCallbacks(spaceCursor.repeatTask)
+        spaceCursor.repeatWith(null)
+        spaceCursor.zone = zone
+        spaceCursor.travel = if (!spaceCursor.zoneSampled && zone?.mode == CursorZones.Mode.CURSOR) x - downX else 0f
+        if (zone?.mode?.automatic == true) {
+            spaceCursor.repeatWith {
+                if (movedSpace && down === key && spaceCursor.zone == zone) {
+                    callback(zone.direction, zone.mode.selecting)
+                    handler.postDelayed(spaceCursor.repeatTask, 90L)
+                }
+            }
+            handler.postDelayed(spaceCursor.repeatTask, 280L)
+        }
+    } else if (zone?.mode?.automatic == false) {
+        spaceCursor.travel += x - spaceCursor.lastX
+    }
+    spaceCursor.zoneSampled = true
+    spaceCursor.lastX = x
+    if (zone?.mode?.automatic == false) {
+        val steps = (spaceCursor.travel / spaceCursor.cellPixels).toInt().coerceIn(-64, 64)
+        if (steps != 0) {
+            spaceCursor.travel -= steps * spaceCursor.cellPixels
+            callback(steps, zone.mode.selecting)
+        }
+    }
+    return null
 }
 
 internal fun KeyboardSurface.swipesLanguage(key: KeyArea, e: MotionEvent): Boolean {

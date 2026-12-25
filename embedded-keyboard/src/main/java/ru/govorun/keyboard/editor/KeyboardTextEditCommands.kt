@@ -41,6 +41,16 @@ internal fun KeyboardService.copySelection() {
     }
 }
 
+internal fun KeyboardService.cutSelection() {
+    val connection = currentInputConnection ?: return
+    if (password || !canCopySelection() || !backspace.release(connection)) return
+    // Ask the editor to cut its selection; never read the selection or clipboard here.
+    if (connection.performContextMenuAction(android.R.id.cut)) {
+        resetTextImprovement()
+        afterToolEdit()
+    }
+}
+
 internal fun KeyboardService.canUseTextTools(): Boolean =
     visible && surfaceInitialized && !surface.numeric && !surface.emoji &&
         !privateMode && !voice.active && currentInputEditorInfo?.inputType?.and(InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
@@ -81,13 +91,19 @@ internal fun KeyboardService.improveText(
         header.showNotice(it)
         return
     }
-    textImprovement.value.click(style, expected, keyboardEditMinimumForRoute()) {
-        if (!textEditHost.keyboardEditStyleAvailable(style) ||
-            style != null && textEditHost.keyboardEditStyles().none { it.id == style }) {
-            improvementFeedback(if (selfHostedEdits()) R.string.keyboard_proofread_own_unavailable
-                else R.string.keyboard_proofread_unavailable)
-            false
-        } else true
+    // Stop the small predictor before the separate Qwen/rewrite request or availability check.
+    typedSuggestions.setNeuralPaused(true)
+    try {
+        textImprovement.value.click(style, expected, keyboardEditMinimumForRoute()) {
+            if (!textEditHost.keyboardEditStyleAvailable(style) ||
+                style != null && textEditHost.keyboardEditStyles().none { it.id == style }) {
+                improvementFeedback(if (selfHostedEdits()) R.string.keyboard_proofread_own_unavailable
+                    else R.string.keyboard_proofread_unavailable)
+                false
+            } else true
+        }
+    } finally {
+        typedSuggestions.setNeuralPaused(textImprovement.value.state.pending)
     }
 }
 

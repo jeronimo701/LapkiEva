@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
@@ -49,6 +51,8 @@ class FairySettings : ComponentActivity() {
     private var keyboardSelected by mutableStateOf(false)
     private var micAllowed by mutableStateOf(false)
     private var bagModels by mutableStateOf<List<SharedGiga.Speech>>(emptyList())
+    private var directTextStatus by mutableStateOf("")
+    private var bagAvailability by mutableStateOf<Boolean?>(null)
     private var bagStatus by mutableStateOf("Проверяю скачанные модели…")
     private var selectedSpeech by mutableStateOf("")
     private var scanGeneration = 0
@@ -93,9 +97,18 @@ class FairySettings : ComponentActivity() {
         Thread({
             val installed = SharedGiga.providerInstalled(context)
             val ready = SharedGiga.ready(context)
+            val directSupported = SharedTextEdits.supported()
+            val directReady = directSupported && runCatching { SharedTextEdits.directReady(context) }.getOrDefault(false)
             runOnUiThread {
                 if (scan != scanGeneration || isFinishing || isDestroyed) return@runOnUiThread
+                bagAvailability = installed
                 bagModels = ready
+                directTextStatus = when {
+                    !directSupported -> ""
+                    directReady -> "Qwen3.5 2B доступна напрямую: стили и перевод работают без Тени Евы."
+                    installed -> "Скачай Qwen3.5 2B в Мешочке. Без неё можно использовать подключённую Тень Евы."
+                    else -> "Нужен Мешочек Евы с Qwen3.5 2B. Подключённая Тень Евы остаётся запасным вариантом."
+                }
                 bagStatus = when {
                     ready.isNotEmpty() -> "Диктовка работает офлайн, без Тени Евы."
                     installed -> "Нет готовых моделей речи. Скачай модель в Мешочке Евы."
@@ -105,10 +118,21 @@ class FairySettings : ComponentActivity() {
         }, "LapkiModelList").start()
     }
 
+    private fun downloadBag() {
+        val download = Uri.parse("https://github.com/jeronimo701/EvaBag/releases/download/v0.1.0/EvaBag-0.1.0.apk")
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, download).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "Нет приложения для открытия ссылки", Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, "Не удалось открыть ссылку на Мешочек", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun refreshModels() {
         modelLink.cancel()
         if (!FairyModelLink.available(this)) {
-            modelStatus = "Тень Евы не подключена. Модели речи из Мешочка работают без неё; стили и перевод пока требуют Тень."
+            modelStatus = "Тень Евы не подключена. Запасной путь недоступен."
             return
         }
         modelStatus = "Проверяю модели в Тени Евы…"
@@ -141,8 +165,30 @@ class FairySettings : ComponentActivity() {
     @Composable private fun MenuContent() {
         val entry = intent.getStringExtra(EXTRA_SECTION).takeIf { it == Menu.Typing.name || it == Menu.Gestures.name }
         var page by rememberSaveable { mutableStateOf(entry ?: Menu.Home.name) }
+        var query by rememberSaveable { mutableStateOf("") }
+        var anchor by rememberSaveable { mutableStateOf("") }
+        var fromSearch by rememberSaveable { mutableStateOf(false) }
         val menu = Menu.valueOf(page)
-        val home: () -> Unit = { if (entry != null) finish() else page = if (menu == Menu.Dictionary || menu == Menu.PersonalRules) Menu.Voice.name else Menu.Home.name }
+        val focus = LocalFocusManager.current
+        fun open(target: Menu, section: String = "", search: Boolean = false) {
+            focus.clearFocus()
+            anchor = section
+            fromSearch = search
+            page = target.name
+        }
+        fun selectHit(hit: SettingHit) {
+            val local = Menu.entries.firstOrNull { it.name == hit.route }
+            if (local != null) open(local, hit.anchor, search = true)
+            else SetupActivity.rootSections.firstOrNull { it.name == hit.route }?.let {
+                focus.clearFocus()
+                startActivity(SetupActivity.sectionIntent(this, it, hit.anchor))
+            }
+        }
+        val home: () -> Unit = {
+            if (entry != null) finish()
+            else if (fromSearch) open(Menu.Home)
+            else open(if (menu == Menu.Dictionary || menu == Menu.PersonalRules) Menu.Voice else Menu.Home)
+        }
         BackHandler(menu != Menu.Home, home)
         ProductScaffold(title = menu.title, onBack = if (menu == Menu.Home) null else home) { inner ->
             key(menu) {
@@ -155,10 +201,13 @@ class FairySettings : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         when (menu) {
-                            Menu.Home -> HomeMenu { page = it.name }
-                            Menu.Typing -> TypingMenu()
+                            Menu.Home -> {
+                                SearchSettings(query, { query = it }, ::selectHit)
+                                if (query.isBlank()) HomeMenu { open(it) }
+                            }
+                            Menu.Typing -> TypingMenu(anchor)
                             Menu.Gestures -> GestureMenu()
-                            Menu.Voice -> VoiceMenu({ page = Menu.Dictionary.name }, { page = Menu.PersonalRules.name })
+                            Menu.Voice -> VoiceMenu(anchor, { open(Menu.Dictionary) }, { open(Menu.PersonalRules) })
                             Menu.Dictionary -> DictationDictionaryMenu()
                             Menu.PersonalRules -> PersonalRulesMenu()
                         }
@@ -166,6 +215,27 @@ class FairySettings : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable private fun SearchSettings(query: String, setQuery: (String) -> Unit, onHit: (SettingHit) -> Unit) {
+        OutlinedTextField(value = query, onValueChange = { setQuery(it.take(96)) },
+            label = { Text("Поиск по настройкам") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            trailingIcon = {
+                if (query.isNotEmpty()) TextButton(onClick = { setQuery("") }) { Text("Очистить") }
+            },
+            modifier = Modifier.fillMaxWidth())
+        if (query.isNotBlank()) {
+            val hits = remember(query) { SettingsSearch.find(query) }
+            SettingsSection(title = "Найденные настройки") {
+                if (hits.isEmpty()) SettingsInfoRow(title = "Ничего не найдено", summary = "Попробуй другое слово.")
+                hits.forEach { hit -> SettingsLinkRow(title = hit.title, summary = hit.summary, onClick = { onHit(hit) }) }
+            }
+        }
+    }
+
+    @Composable private fun indexedSection(title: String, anchor: String, id: String, content: @Composable () -> Unit) {
+        SettingsSearchAnchor(anchor == id) { SettingsSection(title = title, content = content) }
     }
 
     @Composable private fun HomeMenu(open: (Menu) -> Unit) {
@@ -183,7 +253,7 @@ class FairySettings : ComponentActivity() {
             })
             SettingsLinkRow(title = if (keyboardEnabled) "Клавиатуры Android" else "1. Включить Лапки Евы в Android",
                 onClick = ::openKeyboardSettings)
-            SettingsLinkRow(title = if (keyboardSelected) "Сменить клавиатуру" else "2. Выбрать Лапки Евы",
+            SettingsLinkRow(title = if (keyboardSelected) "Сменить клавиатуру" else "Выбрать Лапки Евы",
                 enabled = keyboardEnabled, onClick = { inputManager?.showInputMethodPicker() })
             if (keyboardSelected) {
                 OutlinedTextField(value = trial, onValueChange = { trial = it.take(256) },
@@ -196,7 +266,7 @@ class FairySettings : ComponentActivity() {
             SettingsDestination(section.title, section.icon, section.summary) {
                 startActivity(SetupActivity.sectionIntent(this, section))
             }
-        } + SettingsDestination("Модели и диктовка", PhosphorIcons.Regular.SpeakerHigh, "Микрофон и скачанные модели Мешочка") { open(Menu.Voice) })
+        } + SettingsDestination("Модели и диктовка", PhosphorIcons.Regular.SpeakerHigh, "Микрофон, локальные и общие модели") { open(Menu.Voice) })
         val settingsColors = MaterialTheme.colorScheme
         SettingsSection(title = "") {
             SettingsLinkRow(title = "О приложении", onClick = {
@@ -208,9 +278,8 @@ class FairySettings : ComponentActivity() {
         }
     }
 
-    @Composable private fun TypingMenu() {
+    @Composable private fun TypingMenu(anchor: String) {
         val prefs = remember { Appearance.prefs(this) }
-        var symbols by rememberSaveable { mutableStateOf(prefs.getString("fairy_period_symbols", "").orEmpty()) }
         var shortcuts by rememberSaveable(stateSaver = TextFieldValue.Saver) {
             val saved = prefs.getString("fairy_shortcuts", "").orEmpty()
             mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
@@ -234,53 +303,7 @@ class FairySettings : ComponentActivity() {
                 shortcutFocus.requestFocus()
             }
         }
-        var periodTrailingSpace by remember { mutableStateOf(prefs.getBoolean("fairy_period_trailing_space", false)) }
-        var periodSwipe by remember { mutableStateOf(prefs.getBoolean("fairy_period_swipe", true)) }
-        var columns by rememberSaveable { mutableIntStateOf(prefs.getInt("fairy_period_columns", 0)) }
-        var chooseColumns by rememberSaveable { mutableStateOf(false) }
-        fun columnsLabel(value: Int) = when (value) {
-            0 -> "Авто"
-            1 -> "Один ряд"
-            else -> value.toString()
-        }
-        SettingsSection(title = "Символы на точке") {
-            SettingsSwitchRow(title = "Пробел после знаков",
-                summary = "На буквенной раскладке: после точки и запятой, знаков из удержания буквы и меню точки. Цифры, панель символов и диктовка не меняются.",
-                checked = periodTrailingSpace, onCheckedChange = {
-                    periodTrailingSpace = it
-                    prefs.edit().putBoolean("fairy_period_trailing_space", it).apply()
-                })
-            SettingsInfoRow(title = "Долгое нажатие", summary = "До восьми символов через пробел. Пустое поле вернёт стандартный набор.")
-            OutlinedTextField(value = symbols, onValueChange = { symbols = it.take(120) },
-                label = { Text("Символы") }, placeholder = { Text("! ? : ; …") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
-        }
-        SettingsSection(title = "Раскладка символов") {
-            SettingsSwitchRow(title = "Свайп от точки",
-                summary = "Проведи пальцем от точки, чтобы выбрать символ без ожидания. Тап и удержание не меняются.",
-                checked = periodSwipe, onCheckedChange = {
-                    periodSwipe = it
-                    prefs.edit().putBoolean("fairy_period_swipe", it).apply()
-                })
-            SettingsLinkRow(title = "Символов в ряду", summary = columnsLabel(columns), onClick = { chooseColumns = true })
-        }
-        if (chooseColumns) AlertDialog(
-            onDismissRequest = { chooseColumns = false },
-            title = { Text("Символов в ряду") },
-            text = {
-                Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
-                    (0..7).forEach { option ->
-                        TextButton(onClick = {
-                            columns = option
-                            prefs.edit().putInt("fairy_period_columns", option).apply()
-                            chooseColumns = false
-                        }, modifier = Modifier.fillMaxWidth()) { Text(columnsLabel(option) + if (option == columns) "  ✓" else "") }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { chooseColumns = false }) { Text("Закрыть") } },
-        )
-        SettingsSection(title = "Автозамены") {
+        indexedSection("Автозамены", anchor, "replacements") {
             SettingsSwitchRow(title = "Учитывать регистр по умолчанию",
                 summary = "Пометка [Aa] в конце строки меняет это правило на противоположное только для неё.",
                 checked = shortcutCaseSensitive, onCheckedChange = {
@@ -303,7 +326,7 @@ class FairySettings : ComponentActivity() {
                 }, modifier = Modifier.padding(start = 8.dp)) { Text("Вставить →") }
                 TextButton(onClick = ::toggleShortcutCaseForLine) { Text("[Aa]") }
                 TextButton(onClick = {
-                    prefs.edit().putString("fairy_period_symbols", symbols).putString("fairy_shortcuts", shortcuts.text).apply()
+                    prefs.edit().putString("fairy_shortcuts", shortcuts.text).apply()
                     Toast.makeText(this@FairySettings, "Настройки сохранены", Toast.LENGTH_SHORT).show()
                 }) { Text("Сохранить") }
             }
@@ -324,11 +347,27 @@ class FairySettings : ComponentActivity() {
         }
     }
 
-    @Composable private fun VoiceMenu(openDictionary: () -> Unit, openPersonalRules: () -> Unit) {
+    @Composable private fun VoiceMenu(anchor: String, openDictionary: () -> Unit, openPersonalRules: () -> Unit) {
+        LapkiRnntSettings(this@FairySettings)
         var showPicker by rememberSaveable { mutableStateOf(false) }
+        var showCommon by rememberSaveable { mutableStateOf(false) }
+        val localModels: @Composable () -> Unit = {
+            LapkiLocalSpeechSettings(this@FairySettings, bagModels.isNotEmpty()) {
+                selectedSpeech = SharedGiga.selected(this@FairySettings)
+                refreshBagModels()
+            }
+        }
+        if (bagAvailability != true) localModels()
+        if (bagAvailability != true) SettingsLinkRow(
+            title = "Общий источник моделей",
+            summary = "Необязательно, если модель уже в Лапках.",
+            onClick = { showCommon = !showCommon },
+        )
         val active = bagModels.firstOrNull { it.id == selectedSpeech } ?: bagModels.firstOrNull()
-        SettingsSection(title = "Модели из Мешочка Евы") {
+        if (bagAvailability == true || showCommon) indexedSection("Модели из Мешочка Евы", anchor, "bag") {
             SettingsInfoRow(title = "Диктовка", summary = bagStatus)
+            if (directTextStatus.isNotEmpty())
+                SettingsInfoRow(title = "Стили и перевод", summary = directTextStatus)
             if (active != null) {
                 val summary = if (selectedSpeech.isNotEmpty() && active.id != selectedSpeech)
                     "${active.label} · выбранная модель сейчас недоступна" else active.label
@@ -336,12 +375,19 @@ class FairySettings : ComponentActivity() {
                     SettingsLinkRow(title = "Модель диктовки: $summary", onClick = { showPicker = true })
                 else SettingsInfoRow(title = "Модель диктовки", summary = summary)
             }
-            SettingsLinkRow(title = "Открыть Мешочек Евы", onClick = {
-                val launch = packageManager.getLaunchIntentForPackage("ru.nanospora.evabag")
-                if (launch != null && runCatching { startActivity(launch) }.isSuccess) Unit
-                else Toast.makeText(this, "Мешочек Евы не установлен", Toast.LENGTH_SHORT).show()
-            })
+            if (bagAvailability == true) {
+                SettingsLinkRow(title = "Открыть Мешочек Евы", onClick = {
+                    val launch = packageManager.getLaunchIntentForPackage("ru.nanospora.evabag")
+                    if (launch == null || runCatching { startActivity(launch) }.isFailure) {
+                        refreshBagModels()
+                        Toast.makeText(this, "Не удалось открыть Мешочек Евы", Toast.LENGTH_SHORT).show()
+                    }
+                })
+            } else if (bagAvailability == false) {
+                SettingsLinkRow(title = "Скачать Мешочек Евы", onClick = ::downloadBag)
+            }
         }
+        if (bagAvailability == true) localModels()
         if (showPicker && bagModels.size > 1) AlertDialog(
             onDismissRequest = { showPicker = false },
             title = { Text("Модель диктовки") },
@@ -368,8 +414,8 @@ class FairySettings : ComponentActivity() {
                     Toast.makeText(this, "Нужна совместимая Тень Евы", Toast.LENGTH_LONG).show()
             })
         }
-        DictationRuleSettings(openDictionary, openPersonalRules)
-        SettingsSection(title = "Разрешения") {
+        DictationRuleSettings(anchor, openDictionary, openPersonalRules)
+        indexedSection("Разрешения", anchor, "mic") {
             SettingsInfoRow(title = "Микрофон", summary = if (micAllowed) "Разрешён" else "Нужен только для диктовки")
             if (!micAllowed) SettingsLinkRow(title = "Разрешить микрофон для диктовки",
                 onClick = { requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42) })
@@ -377,12 +423,33 @@ class FairySettings : ComponentActivity() {
         Text("Powered by FUTO Swipe technology", style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 12.dp))
     }
-    @Composable private fun DictationRuleSettings(openDictionary: () -> Unit, openPersonalRules: () -> Unit) {
+    @Composable private fun DictationRuleSettings(anchor: String, openDictionary: () -> Unit, openPersonalRules: () -> Unit) {
         var smart by remember { mutableStateOf(LapkiDictationSettings.smart(this)) }
         var period by remember { mutableStateOf(LapkiDictationSettings.period(this)) }
         var mask by remember { mutableStateOf(LapkiDictationSettings.mask(this)) }
+        var pauseMusic by remember { mutableStateOf(LapkiDictationSettings.pauseMusic(this)) }
+        var microphoneMode by remember { mutableStateOf(LapkiMicMode.stored(LapkiDictationSettings.microphoneMode(this))) }
+        var chooseMicrophone by remember { mutableStateOf(false) }
         var dictionary by remember { mutableStateOf(LapkiDictationSettings.dictionaryEnabled(this)) }
-        SettingsSection(title = "Правила диктовки") {
+        val prefs = Appearance.prefs(this)
+        var translate by remember { mutableStateOf(prefs.getBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.TRANSLATE, true)) }
+        var save by remember { mutableStateOf(prefs.getBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.NOTE, true)) }
+        indexedSection("Кнопки после диктовки", anchor, "dictation-actions") {
+            SettingsSwitchRow(title = "Перевести", summary = "Показывать кнопку выбора направления перевода рядом со стилями.",
+                checked = translate, onCheckedChange = { translate = it; prefs.edit().putBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.TRANSLATE, it).apply() })
+            SettingsSwitchRow(title = "Запомнить текст", summary = "Показывать кнопку отправки текста в Память Евы. Аудио сохраняется только по отдельному нажатию во время записи.",
+                checked = save, onCheckedChange = { save = it; prefs.edit().putBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.NOTE, it).apply() })
+        }
+        indexedSection("Правила диктовки", anchor, "dictation-options") {
+            SettingsLinkRow(title = "Микрофон: ${microphoneMode.title}", summary = microphoneMode.description,
+                onClick = { chooseMicrophone = true })
+            if (chooseMicrophone) ProductChoiceSheet(title = "Микрофон диктовки", selected = microphoneMode,
+                options = LapkiMicMode.entries, optionLabel = { it.title }, optionDescription = { it.description },
+                onSelected = { microphoneMode = it; LapkiDictationSettings.setMicrophoneMode(this, it.name) },
+                onDismissRequest = { chooseMicrophone = false })
+            SettingsSwitchRow(title = getString(R.string.lapki_pause_music),
+                summary = getString(R.string.lapki_pause_music_summary),
+                checked = pauseMusic, onCheckedChange = { pauseMusic = it; LapkiDictationSettings.setPauseMusic(this, it) })
             SettingsSwitchRow(title = "Автопробел на границе вставки",
                 summary = "Разделяет слова рядом с курсором, не меняет пробелы в самом тексте.",
                 checked = smart, onCheckedChange = { smart = it; LapkiDictationSettings.setSmart(this, it) })
@@ -465,4 +532,68 @@ class FairySettings : ComponentActivity() {
         }
     }
 
+}
+
+@Composable internal fun PeriodKeySettings(context: android.content.Context, anchor: String) {
+    val prefs = remember(context) { Appearance.prefs(context) }
+    var symbols by rememberSaveable { mutableStateOf(prefs.getString("fairy_period_symbols", "").orEmpty()) }
+    var periodTrailingSpace by remember { mutableStateOf(prefs.getBoolean("fairy_period_trailing_space", false)) }
+    var smartSpace by remember { mutableStateOf(prefs.getBoolean("fairy_smart_punctuation_space", false)) }
+    var periodSwipe by remember { mutableStateOf(prefs.getBoolean("fairy_period_swipe", true)) }
+    var columns by rememberSaveable { mutableIntStateOf(prefs.getInt("fairy_period_columns", 0)) }
+    var chooseColumns by rememberSaveable { mutableStateOf(false) }
+    fun columnsLabel(value: Int) = when (value) {
+        0 -> "Авто"
+        1 -> "Один ряд"
+        else -> value.toString()
+    }
+    SettingsSearchAnchor(anchor == "period") { SettingsSection(title = "Символы на точке") {
+        SettingsSwitchRow(title = "Пробел после знаков",
+            summary = "Без умного режима пробел появляется сразу после знака на буквенной раскладке. Диктовка не меняется.",
+            checked = periodTrailingSpace, onCheckedChange = {
+                periodTrailingSpace = it
+                prefs.edit().putBoolean("fairy_period_trailing_space", it).apply()
+            })
+        if (periodTrailingSpace) {
+            SettingsSwitchRow(title = "Умный пробел после знаков",
+                summary = "Экспериментально. Знаки подряд остаются слитно, пробел появляется перед следующей буквой. Работает и со знаками на ?123.",
+                checked = smartSpace, onCheckedChange = {
+                    smartSpace = it
+                    prefs.edit().putBoolean("fairy_smart_punctuation_space", it).apply()
+                })
+        }
+        SettingsInfoRow(title = "Долгое нажатие", summary = "До восьми символов через пробел. Пустое поле вернёт стандартный набор.")
+        OutlinedTextField(value = symbols, onValueChange = { symbols = it.take(120) },
+            label = { Text("Символы") }, placeholder = { Text("! ? : ; …") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
+        SettingsLinkRow(title = "Сохранить символы", onClick = {
+            prefs.edit().putString("fairy_period_symbols", symbols).apply()
+            Toast.makeText(context, "Символы сохранены", Toast.LENGTH_SHORT).show()
+        })
+    } }
+    SettingsSearchAnchor(anchor == "symbol-deck") { SettingsSection(title = "Раскладка символов") {
+        SettingsSwitchRow(title = "Свайп от точки",
+            summary = "Проведи пальцем от точки, чтобы выбрать символ без ожидания. Тап и удержание не меняются.",
+            checked = periodSwipe, onCheckedChange = {
+                periodSwipe = it
+                prefs.edit().putBoolean("fairy_period_swipe", it).apply()
+            })
+        SettingsLinkRow(title = "Символов в ряду", summary = columnsLabel(columns), onClick = { chooseColumns = true })
+    } }
+    if (chooseColumns) AlertDialog(
+        onDismissRequest = { chooseColumns = false },
+        title = { Text("Символов в ряду") },
+        text = {
+            Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
+                (0..7).forEach { option ->
+                    TextButton(onClick = {
+                        columns = option
+                        prefs.edit().putInt("fairy_period_columns", option).apply()
+                        chooseColumns = false
+                    }, modifier = Modifier.fillMaxWidth()) { Text(columnsLabel(option) + if (option == columns) "  ✓" else "") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { chooseColumns = false }) { Text("Закрыть") } },
+    )
 }

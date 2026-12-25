@@ -70,9 +70,9 @@ class FairyApp : Application(), EmbeddedVoiceProvider {
     override val keyboardEditMinimumCharacters get() = 1
     override val keyboardEditMaximumCharacters get() = 540
     private fun hasPersonalRules() = LapkiDictationSettings.personalRules(this).isNotBlank()
-    override val keyboardSmartEditsAvailable get() = hasPersonalRules() || FairyModelLink.available(this)
+    override val keyboardSmartEditsAvailable get() = hasPersonalRules() || SharedTextEdits.supported() || FairyModelLink.available(this)
     override fun keyboardEditStyleAvailable(style: String?): Boolean =
-        if (style == "CUSTOM") hasPersonalRules() else FairyModelLink.available(this)
+        if (style == "CUSTOM") hasPersonalRules() else SharedTextEdits.supported() || FairyModelLink.available(this)
     override fun keyboardEditStyles() = listOf(
         KeyboardEditStyle(KeyboardEditStyle.MINIMAL, "Исправить"),
         KeyboardEditStyle("BUSINESS", "Деловой"),
@@ -94,11 +94,21 @@ class FairyApp : Application(), EmbeddedVoiceProvider {
     @Composable override fun KeyboardSettingsTheme(content: @Composable () -> Unit) = ProductTheme(content = content)
 
     @Composable override fun KeyboardSettingsExtras(section: String) {
-        if (section == "APPEARANCE") VoiceMarkSettings()
+        if (section == "APPEARANCE") {
+            val activity = LocalContext.current as? android.app.Activity
+            com.product.ui.SettingsSearchAnchor(activity?.intent?.getStringExtra(SetupActivity.EXTRA_SETTINGS_ANCHOR) == "voice-mark") {
+                VoiceMarkSettings()
+            }
+        }
+        val screen = LocalContext.current
+        if (section == "KEYS") {
+            val anchor = (screen as? android.app.Activity)?.intent?.getStringExtra(SetupActivity.EXTRA_SETTINGS_ANCHOR).orEmpty()
+            PeriodKeySettings(screen, anchor)
+        }
         if (section != "INPUT") return
         val target = "Typing"
         val context = LocalContext.current
-        val title = "Автозамены и символы на точке"
+        val title = "Свои автозамены"
         SettingsLinkRow(title = title, onClick = {
             context.startActivity(Intent(context, FairySettings::class.java).putExtra(FairySettings.EXTRA_SECTION, target))
         })

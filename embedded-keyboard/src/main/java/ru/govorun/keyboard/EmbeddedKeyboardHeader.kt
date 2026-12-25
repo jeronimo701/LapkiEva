@@ -99,6 +99,12 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
         primaryAction()
     }
     val cancelButton = KeyboardIcons.headerButton(context, R.drawable.ic_record_trash, "Отменить диктовку") { cancelRecording() }
+    internal val recordingNoteButton = KeyboardIcons.headerButton(context, R.drawable.ic_clipboard_bookmark, "Запомнить аудио и текст", tools.markRecording).apply { visibility = GONE }
+    internal val translatedButton = KeyboardIcons.headerButton(context, R.drawable.ic_language, "Перевести диктовку", {}).apply {
+        visibility = GONE
+        setOnClickListener { showDictationTranslation(this) }
+    }
+    internal val dictatedNoteButton = KeyboardIcons.headerButton(context, R.drawable.ic_clipboard_bookmark, "Запомнить текст диктовки", tools.rememberDictation).apply { visibility = GONE }
     val dictationButton = KeyboardCaptionButton(context).apply {
         stateListAnimator = null; elevation = 0f
         textSize = 14f; isAllCaps = false; gravity = Gravity.CENTER; maxLines = 1
@@ -154,7 +160,12 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
     internal val showsCompactTextEdit get() = compactMode && commandBar.showsImprove()
     internal val insertingCompactLineBreak get() = compactMode && (active ||
         (ime?.currentInputEditorInfo?.inputType?.and(android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) ?: 0) != 0)
-    internal val headerActionWidth get() = if (!compactMode && (compactEditButton.visibility == VISIBLE || cancelButton.visibility == VISIBLE || restoreButton.visibility == VISIBLE)) birdSlot else 0f
+    internal val postDictationActions get() = listOf(compactEditButton, translatedButton, dictatedNoteButton).filter { it.visibility == VISIBLE }
+    internal val headerActionWidth get() = if (compactMode) 0f else birdSlot * (when {
+        cancelButton.visibility == VISIBLE -> if (recordingNoteButton.visibility == VISIBLE) 2 else 1
+        restoreButton.visibility == VISIBLE -> 1
+        else -> postDictationActions.size
+    })
 
     internal val compactEdit = KeyboardEditIcon(context) {}
     internal val compactEditButton = compactEdit.view.apply {
@@ -253,7 +264,7 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
         isMotionEventSplittingEnabled = true
         listOf(recordingBar, collapseButton, deleteButton, editorActionButton, dictationButton, candidateStrip, commandBar,
             inlineAutofill, aliasSuggestion, quickPasteButton, bird.view, microphone,
-            compactEdit.view, compactProgress, cancelButton).forEach { addView(it) }
+            compactEdit.view, compactProgress, recordingNoteButton, translatedButton, dictatedNoteButton, cancelButton).forEach { addView(it) }
         candidateScroll.id = R.id.keyboard_suggestions
         listOf(collapseButton, compactEditButton, deleteButton, cancelButton, editorActionButton).forEach {
             it.background = null
@@ -429,7 +440,7 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
             val dockHeight = if (floatingVertical) length else thickness
             val slot = (if (floatingVertical) dockHeight else dockWidth) / floatingSlotCount
             setMeasuredDimension(dockWidth, dockHeight)
-            for (view in listOf(deleteButton, cancelButton, restoreButton, collapseButton, compactEdit.view, bird.view,
+            for (view in listOf(deleteButton, cancelButton, recordingNoteButton, restoreButton, collapseButton, compactEdit.view, bird.view,
                 microphone, editorActionButton, recordingBar)) {
                 val w = if (view === recordingBar) dockWidth else if (floatingVertical) thickness else slot
                 val h = if (view === recordingBar) dockHeight else if (floatingVertical) slot else thickness
@@ -455,12 +466,15 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
         size(compactEdit.view, controlWidth)
         size(deleteButton, controlWidth)
         size(cancelButton, controlWidth)
+        size(recordingNoteButton, controlWidth)
+        size(translatedButton, controlWidth)
+        size(dictatedNoteButton, controlWidth)
         size(editorActionButton, controlWidth)
         size(recordingBar, widthUnits, measuredHeight / u)
         size(bird.view, controlWidth, controlWidth)
         val middle = (width - 2 * ((compactEdge + birdSlot) * u).roundToInt()) / u - headerActionWidth
         size(microphone, if (compactMode) controlWidth else widthUnits - birdX(widthUnits))
-        size(dictationButton, middle - headerActionWidth)
+        size(dictationButton, middle)
         val pasteSlot = if (visibleQuickPasteOffer != null)
             minOf(birdSlot, middle.coerceAtLeast(0f)) else 0f
         quickPasteButton.updateSlotAvailability(pasteSlot > 0f)

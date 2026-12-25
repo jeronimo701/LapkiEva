@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="ru.nanospora.evashadow2.permission.KEYBOARD_MODELS" />
     <uses-permission android:name="ru.nanospora.evabag.permission.READ_MODELS" />
     <uses-permission android:name="ru.nanospora.evashadow.notebook.permission.QUICK_NOTE" />
@@ -11,7 +15,8 @@
         <intent><action android:name="android.view.InputMethod" /></intent>
     </queries>
     <application android:name=".FairyApp" android:label="@string/fairy_name"
-        android:icon="@drawable/fairy_mark" android:allowBackup="false" android:theme="@style/Theme.Lapki.Settings">
+        android:icon="@mipmap/eva_lapki_l3_launcher" android:roundIcon="@mipmap/eva_lapki_l3_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Theme.Lapki.Settings">
+        <service android:name="ru.govorun.keyboard.KeyboardService" android:foregroundServiceType="microphone" />
         <activity android:name=".FairySettings" android:process=":ime" android:exported="true" android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

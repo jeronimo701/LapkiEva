@@ -30,6 +30,7 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
     val prefs = Appearance.prefs(context)
     val borders = themePreview?.contours ?: prefs.getBoolean("borders", true)
     val keyDepth = borders && (themePreview?.keyDepth ?: prefs.getBoolean(KeyboardPreferences.KEY_DEPTH, false))
+    if (drawCursorZones(canvas, p, borders, keyDepth)) return
     val showLanguageOnSpace = supportsSpaceLanguageSwipe("Пробел") && KeyboardPreferences.spaceGesturesEnabled(prefs)
     val showKeyHints = !numeric && KeyboardPreferences.symbolHoldMs(prefs) > 0
     val holdDigits = showKeyHints && page == KeyboardPage.LETTERS && letterHoldDigits(prefs)
@@ -53,6 +54,9 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
         maximumManualScale = MAX_MANUAL_SYMBOL_SCALE,
     )
     val digitSize = KeyboardTypography.digits(paint, keys, digitRequested, d)
+    val accentColors = KeyboardAccentGroup.entries.map { KeyboardAccentColor.read(prefs, it).argb }
+    val enterShape = KeyboardAccentShape.read(prefs, KeyboardAccentGroup.ENTER)
+    val symbolsShape = KeyboardAccentShape.read(prefs, KeyboardAccentGroup.SYMBOLS)
     val cornerRadius = KeyboardGeometry.keyCornerRadius(resources)
     val tabletRows = KeyboardGeometry.tabletRows(resources)
     val tabletLetters = page == KeyboardPage.LETTERS && !splitLetterLayout && KeyboardGeometry.tabletLetterLayout(resources)
@@ -82,6 +86,25 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
         val actionAccent = (actionKey || activeCaps) && down !== key
         val space = key.value == "Пробел"
         val symbolSpace = space && (pad || numberField)
+        val symbolSwitch = key.value == "?123" || key.value == "АБВ"
+        val group = when {
+            numeric || emojiSearching -> null
+            actionKey -> KeyboardAccentGroup.ENTER
+            symbolSwitch -> KeyboardAccentGroup.SYMBOLS
+            special && !space && !activeCaps && !key.operator -> KeyboardAccentGroup.OTHER
+            else -> null
+        }
+        val overrideFill = group?.let { accentColors[it.ordinal] }
+        val faceFill = when {
+            down === key && !swiping && overrideFill != null -> Appearance.mix(overrideFill,
+                if (Color.luminance(overrideFill) < .45f) Color.WHITE else Color.BLACK, .20f)
+            down === key && !swiping -> p.pressed
+            overrideFill != null -> overrideFill
+            actionAccent -> p.accent
+            special && (!space || symbolSpace) -> p.special
+            else -> p.key
+        }
+        val overrideInk = overrideFill?.let { KeyboardAccentKeys.ink(faceFill, p.text) }
         val r = RectF(key.rect).apply { inset(KeyboardGeometry.horizontalInset(d, resources, page == KeyboardPage.LETTERS && key.value.singleOrNull()?.isDigit() == true && key.rect.height() < rowHeight), keyFaceInset(key)) }
         if (symbols && !bottom && numberRow) r.bottom = r.top + rowHeight
         if (pad && !bottom) r.bottom = key.rect.bottom - 1.5f * d
@@ -89,9 +112,20 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
             canvas.save()
             canvas.clipRect(rail)
         }
-        if (!key.operator && (borders || down === key || pill || space || actionKey || activeCaps || (pad && special))) {
+        val shape = when (group) {
+            KeyboardAccentGroup.ENTER -> enterShape
+            KeyboardAccentGroup.SYMBOLS -> symbolsShape
+            else -> KeyboardAccentShape.DEFAULT
+        }
+        if (!key.operator && (borders || down === key || pill || space || actionKey || activeCaps ||
+                    (pad && special) || overrideFill != null || shape != KeyboardAccentShape.DEFAULT)) {
             val fullRadius = minOf(r.width(), r.height()).coerceAtLeast(0f) / 2f
-            val capsule = (pill && (actionKey || !tabletRows)) || (!borders && space && !numeric)
+            val defaultCapsule = (pill && (actionKey || !tabletRows)) || (!borders && space && !numeric)
+            val capsule = when (shape) {
+                KeyboardAccentShape.DEFAULT -> defaultCapsule
+                KeyboardAccentShape.ROUND -> true
+                KeyboardAccentShape.MATCH_KEYS -> false
+            }
             val radius = if (capsule) fullRadius else minOf(cornerRadius, fullRadius)
             if (keyDepth && (down !== key || swiping)) {
                 val offset = minOf(1.5f * d, key.rect.bottom - r.bottom)
@@ -100,12 +134,7 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
                     canvas.drawRoundRect(r.left, r.top + offset, r.right, r.bottom + offset, radius, radius, paint)
                 }
             }
-            paint.color = when {
-                down === key && !swiping -> p.pressed
-                actionAccent -> p.accent
-                special && (!space || symbolSpace) -> p.special
-                else -> p.key
-            }
+            paint.color = faceFill
             canvas.drawRoundRect(r, radius, radius, paint)
         }
         if (cursorFeedback) {
@@ -129,9 +158,10 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
             emojiSearching -> R.drawable.ic_search
             else -> enterIcon
         }
-        if (icon != null) icons.draw(canvas, icon, r, if (actionAccent) p.onAccent else p.text, KeyboardIcons.KEY_SIZE * d)
+        if (icon != null) icons.draw(canvas, icon, r, overrideInk ?: if (actionAccent) p.onAccent else p.text, KeyboardIcons.KEY_SIZE * d)
         else if (label.isNotEmpty()) {
             paint.color = when {
+                overrideInk != null -> overrideInk
                 key === preview -> Appearance.mix(p.text, p.pressed, .65f)
                 space && !symbolSpace -> p.muted
                 else -> keyInk
@@ -163,7 +193,7 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
                 canvas.drawText(label, x, baseline, paint)
                 if (emojiComma) {
                     val hint = RectF(r.left, r.top, r.right, r.centerY())
-                    icons.draw(canvas, R.drawable.ic_keyboard_smiley, hint, p.text, minOf(11 * d, r.height() * .36f))
+                    icons.draw(canvas, R.drawable.ic_keyboard_smiley, hint, overrideInk ?: p.text, minOf(11 * d, r.height() * .36f))
                 }
             }
         }
@@ -178,7 +208,7 @@ internal fun KeyboardSurface.drawKeyboardKeys(canvas: Canvas) {
         if (hint != null) {
             val hintLabel = if (upper && !symbols) hint.uppercase() else hint
             paint.textSize = minOf(10.7f * hintUnit, letterSize * .46f, r.height() * .25f)
-            paint.color = Appearance.mix(p.text, p.muted, .65f)
+            paint.color = overrideInk ?: Appearance.mix(p.text, p.muted, .65f)
             paint.textAlign = Paint.Align.LEFT
             paint.getTextBounds(hintLabel, 0, hintLabel.length, hintInk)
             val inset = minOf(3.5f * d, r.width() * .12f)

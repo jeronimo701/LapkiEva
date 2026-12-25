@@ -69,53 +69,93 @@ final class SharedGiga {
  private static final ScheduledThreadPoolExecutor WORK=new ScheduledThreadPoolExecutor(1,r->new Thread(r,"LapkiLocalAsr"));
  private static final Handler MAIN=new Handler(Looper.getMainLooper());
  private static OfflineRecognizer model;
+ private static LapkiRnntRecognizer rnnt;
  private static Speech loadedSpeech;
+ private static boolean loadedLocal;
  private static ScheduledFuture<?> idle;
  private static final long IDLE_SECONDS=90;
 
+ static boolean hasLocalSpeech(Context c) {
+  for (var model : Speech.values()) if (LapkiLocalSpeechStore.ready(c,model)) return true;
+  return false;
+ }
+ static boolean useLocalSpeech(Context c) {
+  return c.getSharedPreferences(PREF,0).getBoolean("use_local",false) || !providerInstalled(c);
+ }
+ static void useLocalSpeech(Context c,boolean local) {
+  c.getSharedPreferences(PREF,0).edit().putBoolean("use_local",local).apply();
+ }
+ static List<Speech> localReady(Context c) {
+  var result=new ArrayList<Speech>();
+  for (var model : Speech.values()) if (LapkiLocalSpeechStore.ready(c,model)) result.add(model);
+  return result;
+ }
  static boolean providerInstalled(Context c){return c.getPackageManager().resolveContentProvider(AUTHORITY,0)!=null;}
  static Future<?> prepare(Context c,String preferred) {
-  if (!providerInstalled(c)) return null;
+  if(!LapkiRnntStore.isRnnt(preferred)&&!providerInstalled(c)&&!hasLocalSpeech(c))return null;
   Context app=c.getApplicationContext();
-  return WORK.submit(()->{try{open(app,preferred);}catch(IOException|RuntimeException|LinkageError ignored){}finally{expire();}});
+  return WORK.submit(()->{try{open(app,preferred);}catch(IOException|RuntimeException|LinkageError ignored){close();}finally{expire();}});
  }
  // null indicates unavailable, an empty result is valid silence and does not invoke the fallback.
- static Future<?> recognize(Context c,String preferred,byte[] pcm,Consumer<String> result){
-  if(!providerInstalled(c)){MAIN.post(()->result.accept(null));return null;}
+ static Future<?> recognize(Context c,String preferred,byte[] pcm,java.util.function.BiConsumer<String,String> result){
+  if(!LapkiRnntStore.isRnnt(preferred)&&!providerInstalled(c)&&!hasLocalSpeech(c)){MAIN.post(()->result.accept(null,null));return null;}
   Context app=c.getApplicationContext();
   return WORK.submit(()->{
-   String text=null;
+   String text=null, warning=null;
    try {
     long start=SystemClock.elapsedRealtime();open(app,preferred);
     long loaded=SystemClock.elapsedRealtime();
     float[] samples=new float[pcm.length/2];
     for(int i=0,j=0;i<samples.length;i++,j+=2)samples[i]=(short)((pcm[j]&255)|(pcm[j+1]<<8))/32768f;
-    var stream=model.createStream();
-    try {
-     stream.acceptWaveform(samples,16000);model.decode(stream);text=model.getResult(stream).getText().trim();
-    } finally { stream.release(); }
+    text=decode(samples);
     android.util.Log.i("LapkiLocalAsr","modelMs="+(loaded-start)+" decodeMs="+(SystemClock.elapsedRealtime()-loaded));
    } catch (IOException|RuntimeException|LinkageError e){
     close();
+    if(LapkiRnntStore.isRnnt(preferred)){
+     warning=LapkiRnntStore.IT.equals(preferred)?"IT недоступен; обычная модель":"RNNT недоступна; обычная модель";
+     LapkiRnntStore.selectIt(app,false);
+     float[] retry=new float[pcm.length/2];for(int i=0,j=0;i<retry.length;i++,j+=2)retry[i]=(short)((pcm[j]&255)|(pcm[j+1]<<8))/32768f;
+     if(LapkiRnntStore.IT.equals(preferred))try{open(app,LapkiRnntStore.NORMAL);text=decode(retry);}catch(IOException|RuntimeException|LinkageError ignored){close();}
+     if(text==null){LapkiRnntStore.selectNormal(app,false);try{open(app,selected(app));text=decode(retry);}catch(IOException|RuntimeException|LinkageError ignored){close();}}
+    }
     android.util.Log.w("LapkiLocalAsr","Local model unavailable: "+e.getClass().getSimpleName());
    } finally {expire();}
-   String delivered=text;MAIN.post(()->result.accept(delivered));
+   String delivered=text, msg=warning;MAIN.post(()->result.accept(delivered,msg));
   });
  }
+ private static String decode(float[] samples)throws IOException{
+  if(rnnt!=null)try{return rnnt.decode(samples);}catch(ai.onnxruntime.OrtException e){throw new IOException(e);}
+  var stream=model.createStream();try{stream.acceptWaveform(samples,16000);model.decode(stream);return model.getResult(stream).getText().trim();}finally{stream.release();}
+ }
  private static void open(Context c,String preferred)throws IOException{
+  if(LapkiRnntStore.isRnnt(preferred)){
+   boolean it=LapkiRnntStore.IT.equals(preferred);
+   if(!LapkiRnntStore.available(c,LapkiRnntStore.BASE_ID)||(it&&!LapkiRnntStore.available(c,LapkiRnntStore.DEV_ID)))throw new IOException("RNNT model missing");
+   try{if(rnnt==null){close();rnnt=LapkiRnntRecognizer.open(c,it);}else rnnt.switchDecoder(c,it);return;}catch(ai.onnxruntime.OrtException e){close();throw new IOException(e);}
+  }
+  if(rnnt!=null)close();
   // Recording snapshots the preference; only use the cache if this selection resolves to it.
-  var speech=choose(ready(c),preferred);
+  final boolean preferLocal=useLocalSpeech(c);
+  final var shared=preferLocal?List.<Speech>of():ready(c);
+  final boolean local=preferLocal||shared.isEmpty();
+  var candidates=local?localReady(c):shared;
+  var speech=choose(candidates,preferred);
   if(speech==null){close();throw new FileNotFoundException("No compatible model installed");}
-  if(model!=null&&loadedSpeech==speech)return;
+  if(model!=null&&loadedSpeech==speech&&loadedLocal==local)return;
   close();
   var staged=new ArrayList<ParcelFileDescriptor>();
   try{
-   long needed=32_000_000L;
-   for(long n:speech.lengths)needed+=n;
-   if(c.getCacheDir().getUsableSpace()<needed)throw new IOException("Not enough space for temporary ASR initialization");
-   for(int i=0;i<speech.names.length;i++)staged.add(stage(c,speech.uri(i),speech.lengths[i]));
    var paths=new ArrayList<String>();
-   for(var fd:staged)paths.add("/proc/self/fd/"+fd.getFd());
+   if(local){
+    File folder=LapkiLocalSpeechStore.dir(c,speech);
+    for(String name:speech.names)paths.add(new File(folder,name).getAbsolutePath());
+   }else{
+    long needed=32_000_000L;
+    for(long n:speech.lengths)needed+=n;
+    if(c.getCacheDir().getUsableSpace()<needed)throw new IOException("Not enough space for temporary ASR initialization");
+    for(int i=0;i<speech.names.length;i++)staged.add(stage(c,speech.uri(i),speech.lengths[i]));
+    for(var fd:staged)paths.add("/proc/self/fd/"+fd.getFd());
+   }
    var m=new OfflineModelConfig();
    switch(speech){
     case GIGA4:
@@ -134,6 +174,7 @@ final class SharedGiga {
    config.setFeatConfig(new FeatureConfig(16000,speech.features,0f));config.setDecodingMethod("greedy_search");
    model=new OfflineRecognizer(null,config);
    loadedSpeech=speech;
+   loadedLocal=local;
   } finally {for(var fd:staged)try{fd.close();}catch(IOException ignored){}}
  }
  // sherpa's Android API opens paths again. Android denies reopening another app's
@@ -163,6 +204,7 @@ final class SharedGiga {
  }
  private static void expire(){if(idle!=null)idle.cancel(false);idle=WORK.schedule(SharedGiga::close,IDLE_SECONDS,TimeUnit.SECONDS);}
  private static void close(){
+  if(rnnt!=null){rnnt.close();rnnt=null;}
   if(model!=null){try{model.release();}catch(RuntimeException|LinkageError ignored){}model=null;}
   loadedSpeech=null;
  }

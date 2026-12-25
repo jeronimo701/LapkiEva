@@ -11,15 +11,21 @@ import ru.govorun.keyboard.*
 internal fun KeyboardSurface.layoutKeys(splitSymbols: Boolean = false) {
     keys.clear(); operatorRail = null
     val w = width.toFloat(); if (w <= 0) return
+    val prefs = Appearance.prefs(context)
+    val splitDeck = splitSymbols && !emoji
+    val deck = SymbolDeck.read(prefs.getString(SymbolDeck.PREF, null), splitDeck)
+    if (!emoji && !numeric && page == KeyboardPage.NUMBER_PAD && !deck.allowsNumberPad)
+        page = KeyboardPage.SYMBOLS
     val page = visiblePage
     val russian = visibleRussian
     var y = firstRowInset
     fun row(values: List<String>, weights: List<Float> = values.map { 1f }, side: Float = 0f,
-            height: Float = rowHeight, leading: Float = side) {
+            height: Float = rowHeight, leading: Float = side, gapBefore: Int = -1, gap: Float = 0f) {
         val edge = KeyboardGeometry.rowEdge(d, resources, values.size == 10 && values.first() == "1" && height < rowHeight)
-        val unit = (w - 2 * edge) / (weights.sum() + leading + side)
+        val unit = (w - 2 * edge) / (weights.sum() + leading + side + gap)
         var x = edge + leading * unit
         values.forEachIndexed { i, s ->
+            if (i == gapBefore) x += gap * unit
             val right = if (i == values.lastIndex) w-edge-side*unit else x + unit * weights[i]
             keys.add(KeyArea(s, RectF(x, y, right, y + height))); x = right
         }; y += height
@@ -59,7 +65,6 @@ internal fun KeyboardSurface.layoutKeys(splitSymbols: Boolean = false) {
     val symbolHeight = mainRowsHeight / 3
     val tabletLetters = page == KeyboardPage.LETTERS && KeyboardGeometry.tabletLetterLayout(resources)
     val utility = if (emojiKey && !emojiSearching) "Эмодзи" else "Язык"
-    val prefs = Appearance.prefs(context)
     val swapped = prefs.getBoolean(KeyboardPreferences.SWAP_COMMA_AND_UTILITY, false)
     // Only the literal comma and language key: keep URI/email keys and the emoji utility.
     val hideComma = prefs.getBoolean(KeyboardPreferences.HIDE_LETTER_COMMA, false)
@@ -70,7 +75,6 @@ internal fun KeyboardSurface.layoutKeys(splitSymbols: Boolean = false) {
         invalidate()
         return
     }
-    val splitDeck = splitSymbols && !emoji
     fun chars(value: String) = value.map { it.toString() }
     fun tabletRow(first: String, middle: List<String>, last: String, left: Float, right: Float, height: Float = rowHeight) {
         row(listOf(first) + middle + last, listOf(left) + List(middle.size) { 1f } + right, height = height)
@@ -105,13 +109,26 @@ internal fun KeyboardSurface.layoutKeys(splitSymbols: Boolean = false) {
                 }
             }
         }
-        KeyboardPage.SYMBOLS -> if (splitDeck) {
-            // The symbol selector is not Android's numeric field. Keep that earlier path intact.
-            val mainWeights = listOf(1.5f, 1f, 1f, 1f, 1f, 1.5f, 1.5f, 1.5f, 1.5f)
-            val currency = if (russian) "₽" else "\$"
-            row(listOf("#", currency, "&", "_", "-", "1", "2", "3", "?"), mainWeights, height = symbolHeight)
-            row(listOf("@", "(", ")", "=", "+", "4", "5", "6", "!"), mainWeights, height = symbolHeight)
-            row(listOf("=\\<", "'", ":", "%", "/", "7", "8", "9", "⌫"), mainWeights, height = symbolHeight)
+        KeyboardPage.SYMBOLS -> if (deck != SymbolDeck.ORIGINAL && !emoji) {
+            val digits = SymbolDeck.digits
+            val symbols = SymbolDeck.symbols(russian)
+            fun banks(symbolBank: List<String>, digitBank: List<String>, height: Float, bottomRow: Boolean = false) {
+                val digitWeights = List(digitBank.size) { 5f / digitBank.size }
+                val symbolWeights = if (bottomRow) listOf(1f, .8f, 2.4f, .8f)
+                    else List(symbolBank.size) { 5f / symbolBank.size }
+                val gap = if (splitDeck) 1.2f else 0f
+                if (deck == SymbolDeck.DIGITS_LEFT)
+                    row(digitBank + symbolBank, digitWeights + symbolWeights, height = height,
+                        gapBefore = digitBank.size, gap = gap)
+                else row(symbolBank + digitBank, symbolWeights + digitWeights, height = height,
+                    gapBefore = symbolBank.size, gap = gap)
+            }
+            for (i in 0..2) banks(symbols[i], digits[i], symbolHeight)
+            y = bottomTop
+            letterBottom = y
+            banks(symbols[3], digits[3], bottomRowHeight, bottomRow = true)
+            invalidate()
+            return
         } else {
             val second = if (russian) "&#₽%_-+()/" else "&#\$%_-+()/"
             val third = "@*\"':;!?"
@@ -121,14 +138,22 @@ internal fun KeyboardSurface.layoutKeys(splitSymbols: Boolean = false) {
                 listOf(1.5f) + third.map { 1f } + 1.5f, height = symbolHeight)
         }
         KeyboardPage.MORE_SYMBOLS -> {
-            // Same row widths and control positions as the regular secondary page.
-            val first = if (!splitDeck) "1234567890" else if (russian) "\$€¥¢©®™~¿¡" else "₽€¥¢©®™~¿¡"
-            val second = if (splitDeck) "×÷^√∆–±<>≠" else "×÷^√∆-+<>="
-            val third = "α°•|{}[]"
-            row(chars(first), height = symbolHeight)
-            row(chars(second), height = symbolHeight)
-            row(listOf("?123") + chars(third) + "⌫",
-                listOf(1.5f) + third.map { 1f } + 1.5f, height = symbolHeight)
+            val rows = SymbolDeck.secondary(russian, deck == SymbolDeck.ORIGINAL || emoji)
+            val splitMore = splitDeck && deck != SymbolDeck.ORIGINAL
+            for (i in 0..2) {
+                val weights = if (i == 2) listOf(1.5f) + List(8) { 1f } + 1.5f else List(rows[i].size) { 1f }
+                row(rows[i], weights, height = symbolHeight, gapBefore = 5, gap = if (splitMore) 1.2f else 0f)
+            }
+            y = bottomTop
+            letterBottom = y
+            val weights = when {
+                splitMore -> listOf(2.6f, 2.4f, 2.5f, 1f, 1.5f)
+                deck.allowsNumberPad || emoji -> listOf(1.5f, 1f, 1f, 4f, 1f, 1.5f)
+                else -> listOf(1.5f, 1f, 5f, 1f, 1.5f)
+            }
+            row(rows[3], weights, height = bottomRowHeight, gapBefore = 2, gap = if (splitMore) 1.2f else 0f)
+            invalidate()
+            return
         }
         KeyboardPage.NUMBER_PAD -> {
             val edge = 2 * d
@@ -151,14 +176,11 @@ internal fun KeyboardSurface.layoutKeys(splitSymbols: Boolean = false) {
                 listOf("?123") + pair + listOf("Пробел", ".", "↵")
             }
         }
-        KeyboardPage.SYMBOLS -> if (splitDeck) listOf("АБВ", "\"", "Пробел", "*", ",", "0", ".", "↵")
-            else listOf("АБВ", "Цифры", ",", "Пробел", ".", "↵")
-        KeyboardPage.MORE_SYMBOLS -> if (splitDeck) listOf("АБВ", "Цифры", ";", "Пробел", "`", "↵")
-            else listOf("АБВ", "Цифры", ",", "Пробел", ".", "↵")
+        KeyboardPage.SYMBOLS -> listOf("АБВ", "Цифры", ",", "Пробел", ".", "↵")
+        KeyboardPage.MORE_SYMBOLS -> error("Secondary symbol deck is rendered above")
         KeyboardPage.NUMBER_PAD -> listOf("АБВ", ",", "!?#", "0", "=", ".", "↵")
     }
     val bottomWeights = when {
-        page == KeyboardPage.SYMBOLS && splitDeck -> listOf(1.5f, 1f, 2f, 1f, 1.5f, 1.5f, 1.5f, 1.5f)
         page == KeyboardPage.NUMBER_PAD -> listOf(1.5f, 1f, 4f / 3, 7f / 3, 4f / 3, 1f, 1.5f)
         tabletLetters -> listOf(1.5f, 1.5f, if (russian) 8.2f else 6.2f, 1f, 1f, 1.2f)
         else -> listOf(1.5f, 1f, 1f, 4f, 1f, 1.5f)

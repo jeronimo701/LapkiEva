@@ -183,7 +183,19 @@ internal fun KeyboardService.suggestTypedWord(
             ?.let { if (language == "ru") it else it.copy(history = emptyList()) }
     } else null
     typedSuggestions.request(language, prefix, textContext, type, personalize, filter, capitals, taps, correction,
-        checkDictionaryWord = canAddWord && revise, readLearnedWords = offerVocabulary && canReadLearnedWords(), deliver = ::deliver)
+        checkDictionaryWord = canAddWord && revise, readLearnedWords = offerVocabulary && canReadLearnedWords(),
+        neuralAllowed = !privateMode && !password && !revise && !lookup && !voice.active, deliver = ::deliver)
+}
+
+internal fun KeyboardService.shiftCaseCandidate(): String? {
+    if ((!shift && !capsLock) || password || !visible || surface.numeric || surface.emoji ||
+        voice.active || suggestions.offer.fairyShortcut != null || wordEdit.suffix.isNotEmpty()) return null
+    val word = wordEdit.word ?: return null
+    if (wordEdit.end == null || word.isEmpty() || !word.first().isLetter() ||
+        word.any { !it.isLetter() && it != '\u0027' && it != '-' }) return null
+    val result = if (capsLock) word.uppercase(Locale.ROOT)
+        else word.replaceFirstChar { it.titlecase(Locale.ROOT) }
+    return result.takeUnless { it == word }
 }
 
 internal fun KeyboardService.commitCandidate(word: String) {
@@ -198,7 +210,8 @@ internal fun KeyboardService.commitCandidate(word: String) {
     }
     val previous = wordEdit.word ?: return
     val language = if (surface.russian) "ru" else "en"
-    val selectedFromSystem = word in offer.systemWords
+    val caseOnly = word == shiftCaseCandidate()
+    val selectedFromSystem = !caseOnly && word in offer.systemWords
     if (selectedFromSystem) {
         val dictionary = systemWords(language)
         val current = if (wordEdit.undo != null) dictionary.contains(offer.learningWords[word] ?: word)
@@ -219,7 +232,7 @@ internal fun KeyboardService.commitCandidate(word: String) {
         at < left.length || !snapshot.text.subSequence(0, at).endsWith(left) ||
         !snapshot.text.subSequence(at, snapshot.text.length).startsWith(wordEdit.suffix) ||
         (anchor != null && (anchor.connection !== ic || anchor.end != caret || !snapshot.text.subSequence(0, at).endsWith(anchor.word))) ||
-        (word !in offer.words && word !in offer.swipeAlternatives && word != offer.alternateSpelling) ||
+        (!caseOnly && word !in offer.words && word !in offer.swipeAlternatives && word != offer.alternateSpelling) ||
         (KeyboardLearning.ignored(this, word) && !choosingTypedSpelling)) {
         clearSlate()
         return
@@ -265,12 +278,16 @@ internal fun KeyboardService.commitCandidate(word: String) {
         continueTypingEdit(inserted.codePointCount(0, inserted.length) - previous.codePointCount(0, previous.length), end)
     }
     inputMeter.suggestion(previous, word, wordEdit.undo != null || correction != null, anchor != null)
-    if (!selectedFromSystem && (explicit || word != previous || correction != null))
+    if (!caseOnly && !selectedFromSystem && (explicit || word != previous || correction != null))
         rememberWord(language, learned, baseline, explicit = explicit, continuation = continuation, safeContext = context)
     if (choosingTypedSpelling && context != null && PersonalSpellings.accepts(word, surface.russian))
         rememberExactSpelling(language, word)
     clearSlate(redraw = false)
     wordEdit.committed(word, end, undo)
+    if (caseOnly && !capsLock) {
+        resetShift()
+        refreshCase()
+    }
     scheduleAlias(ic)
     refreshBar()
     if (!isKeyboardLookup(currentInputEditorInfo) &&

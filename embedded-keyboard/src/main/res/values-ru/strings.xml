@@ -22,4 +22,8 @@
     <string name="keyboard_vibration_settings_unavailable">Откройте настройки телефона и найдите вибрацию в разделе звука.</string>
     <string name="keyboard_fold_action">Свернуть клавиатуру</string>
     <string name="keyboard_expand_action">Развернуть клавиатуру</string>
+<string name="keyboard_it_dictation">IT-диктовка</string>
+<string name="keyboard_it_on">IT-диктовка включена</string>
+<string name="keyboard_it_off">IT-диктовка выключена</string>
+<string name="keyboard_it_missing">Выберите RNNT и загрузите IT-патч</string>
 </resources>

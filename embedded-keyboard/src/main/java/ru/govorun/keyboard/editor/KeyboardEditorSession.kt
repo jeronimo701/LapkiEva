@@ -68,6 +68,7 @@ internal fun KeyboardService.startDeleteRepeat(): HeldDeleteAction? {
 }
 
 internal fun KeyboardService.invalidateEditor(preserveTypedWord: Boolean = false) {
+    smartPunctuation = null
     inlineSpellingLanguage = null
     dictationTarget = null
     gestures.endField(epoch, currentInputConnection)

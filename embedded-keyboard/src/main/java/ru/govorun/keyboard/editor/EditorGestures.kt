@@ -28,7 +28,8 @@ internal class WordDeleteDrag {
 /** Selections and repeat actions belong to the field in which the gesture began. */
 internal class EditorGestures {
     private data class CursorDrag(val editor: Long, val connection: InputConnection,
-                                  val original: Pair<Int, Int>, var selected: Pair<Int, Int>)
+                                  val original: Pair<Int, Int>, var selected: Pair<Int, Int>,
+                                  var focus: Int = selected.second, var selectionAnchor: Int? = null)
     private data class DeletePreview(
         val editor: Long,
         val connection: InputConnection,
@@ -54,12 +55,28 @@ internal class EditorGestures {
         return true
     }
 
+    fun moveZonedCursor(epoch: Long, ic: InputConnection, steps: Int, selecting: Boolean): Boolean {
+        val active = cursor
+        if (active != null && (active.connection !== ic || active.editor != epoch)) return false
+        val move = EditorOps.stepCursor(ic, steps, active?.selected, active?.focus,
+            selecting, if (selecting) active?.selectionAnchor else null) ?: return false
+        val drag = active ?: CursorDrag(epoch, ic, move.original, move.selected).also { cursor = it }
+        drag.selected = move.selected
+        drag.focus = move.focus
+        drag.selectionAnchor = move.anchor
+        return true
+    }
+
     fun finishCursor(epoch: Long, ic: InputConnection?, cancel: Boolean): Boolean {
         val drag = cursor ?: return true
         cursor = null
         if (drag.editor != epoch || drag.connection !== ic) return false
-        if (cancel && (EditorOps.position(ic) != drag.selected ||
-                (drag.selected != drag.original && !ic.setSelection(drag.original.first, drag.original.second)))) return false
+        if (cancel) {
+            val current = EditorOps.position(ic)
+            val reversed = drag.selected.second to drag.selected.first
+            if (current != drag.selected && current != reversed) return false
+            if (current != drag.original && !ic.setSelection(drag.original.first, drag.original.second)) return false
+        }
         spaceDragSelection = if (cancel) drag.original else drag.selected
         return true
     }

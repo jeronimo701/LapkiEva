@@ -42,6 +42,11 @@ internal fun KeyboardService.createKeyboardInputView(): View {
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
             super.onLayout(changed, l, t, r, b)
+            val tools = lowerTools
+            if (surfaceInitialized && tools != null && tools.visibility == View.VISIBLE) {
+                val bottomKey = surface.keys.maxOfOrNull { it.rect.bottom }
+                if (bottomKey != null) tools.centerInInset(surface.top + kotlin.math.ceil(bottomKey).toInt())
+            }
             if (headerInitialized) header.placeFloatingDock()
             toolPane?.takeIf { it.visibility == View.VISIBLE }?.let {
                 it.layout(header.left, header.top, header.right, surface.bottom)
@@ -129,6 +134,9 @@ internal fun KeyboardService.createKeyboardInputView(): View {
     header = KeyboardHeader(this, pasteQuickClip = ::pasteQuickClip, dismissQuickClip = quickPaste::dismiss, dismissAutofill = ::dismissInlineAutofill, recordingEditAvailable = ::recordingEditAvailable, tools = KeyboardToolActions(editState = ::toolEditState, clipboardAvailable = ::canUseClipboard, clipboard = ::openClipboard,
         canSelectAll = ::canSelectAll, selectAll = ::selectAll, canCopySelection = ::canCopySelection, copySelection = ::copySelection,
         canAddDictationTerm = ::canAddSelectedDictationTerm, addDictationTerm = ::addSelectedDictationTerm, defaultEditAvailable = ::defaultEditAvailable, selfHostedEdits = ::selfHostedEdits, shortcuts = ::editShortcuts, selection = { editing.selection }, contextualRange = { currentInputConnection?.let(::editorSelection) }, shortEditMinimum = ::shortEditMinimum, editorRange = { currentInputConnection?.let(EditorOps::position) }, applyEdit = { style, selection -> improveText(style, expected = selection) }, toggleEdit = { improveText(undo = true) },
+        hasRecentDictation = { recentDictationText() != null }, rememberDictation = { recentDictationText()?.let(::saveNotebookText) },
+        canMarkRecording = ::canMarkNotebookRecording, recordingMarked = { voice.rememberRecordingSelected },
+        markRecording = { if (canMarkNotebookRecording() && voice.toggleRememberRecording()) refreshBar() },
         canRemember = { canUseTextTools() && textImprovement.isInitialized() &&
             textImprovement.value.rememberableText() != null },
         remember = {
@@ -136,7 +144,7 @@ internal fun KeyboardService.createKeyboardInputView(): View {
             if (value != null && !voice.remember(value) { saved ->
                 header.showNotice(if (saved) "Сохранено в Память Евы" else "Не удалось сохранить заметку")
             }) header.showNotice("Память Евы сейчас недоступна")
-        }, dictationStyling = { voice.dictationStylingEnabled }, displayedDictationStyling = { voice.displayedDictationStyling }, dictationStyleBlock = { voice.dictationStyleBlock }, toggleDictationStyling = { voice.toggleDictationStyling() }, dictationStyleName = { voice.dictationStyleName }), forget = ::forgetSuggestion, deleteDictation = ::deleteLastDictation, delete = { key("⌫") }, submit = ::compactEnter, startDeleteRepeat = ::startDeleteRepeat,
+        }, itDictationState = { voice.itDictationState }, toggleItDictation = { voice.toggleItDictation() }, dictationStyling = { voice.dictationStylingEnabled }, displayedDictationStyling = { voice.displayedDictationStyling }, dictationStyleBlock = { voice.dictationStyleBlock }, toggleDictationStyling = { voice.toggleDictationStyling() }, dictationStyleName = { voice.dictationStyleName }), forget = ::forgetSuggestion, deleteDictation = ::deleteLastDictation, delete = { key("⌫") }, submit = ::compactEnter, startDeleteRepeat = ::startDeleteRepeat,
         canSwipeDelete = { !password && Appearance.prefs(this).getBoolean(KeyboardPreferences.GESTURE_DELETE, true) },
         previewWords = ::previewDelete, finishWords = ::finishDelete, addDictionaryWord = ::addDictionaryWord,
         settings={ (application as EmbeddedVoiceProvider).openGovorun(this) },
@@ -154,22 +162,12 @@ internal fun KeyboardService.createKeyboardInputView(): View {
             restoreDictation()
         })
     root.addView(header,LinearLayout.LayoutParams(-1,-2))
-    rememberRecordingButton = android.widget.TextView(this).apply {
-        gravity = android.view.Gravity.CENTER
-        setTextSize(14f)
-        minHeight = (48 * resources.displayMetrics.density).toInt()
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        isFocusable = true
-        visibility = View.GONE
-        setOnClickListener {
-            if (visible && !privateMode && !password && voice.toggleRememberRecording()) refreshBar()
-        }
-    }
-    root.addView(rememberRecordingButton, LinearLayout.LayoutParams(-1, -2))
     surface = KeyboardSurface(this, { key(it) }, ::recognize, ::moveCursor, ::previewDelete, ::finishDelete, ::finishCursor, ::startDeleteRepeat, ::holdShift, canClearAll = { !voice.active }, preferredBoundaryKey = ::preferredKeyAtBoundary,
         englishSpaceBias = ::englishSpaceBias, suppressGlobe = ::suppressGlobeTap,
         lastLetterTapTime = { backspace.lastLetterTap },
+        typedLetterCount = { backspace.typedLetterCount },
         letterPunctuationAction = { key(it, fromLetterPunctuation = true) },
+        zonedCursor = ::moveZonedCursor,
         fairyPageScroll = { direction ->
             if (!privateMode && !voice.active) currentInputConnection?.let { connection ->
                 val key = if (direction > 0) android.view.KeyEvent.KEYCODE_PAGE_DOWN else android.view.KeyEvent.KEYCODE_PAGE_UP

@@ -135,6 +135,7 @@ internal class BackspaceEditing {
     var lastLetterTap: Long? = null
         private set
     val needsRapidConfirmation get() = composing.needsRapidConfirmation
+    val typedLetterCount get() = if (lastLetterTap == null) 0 else typed.length
 
     fun rapidPrefix(connection: InputConnection, tap: Long?): String? {
         val previous = lastLetterTap ?: composing.spaceTapTime(connection) ?: return null
@@ -175,6 +176,7 @@ internal class BackspaceEditing {
         val rapidPair: Boolean = false,
         val adjacentWord: Boolean = false,
         val rapidRun: Boolean = false,
+        val afterComma: Boolean = false,
     )
 
     fun typedEvidence(connection: InputConnection): TypedEvidence? {
@@ -188,10 +190,10 @@ internal class BackspaceEditing {
 
     fun type(connection: InputConnection, text: String, enabled: Boolean, neighbor: Char? = null,
         options: List<TypedLexicon.TapOption> = emptyList(), tapTime: Long? = null, inBatch: Boolean = false,
-        beforeEdit: SurroundingText? = null, rapid: Boolean = false): Boolean {
-        val appended = if (rapid && enabled && inBatch && beforeEdit == null)
+        beforeEdit: SurroundingText? = null, rapid: Boolean = false, leadingSpace: Boolean = false): Boolean {
+        val appended = if (rapid && !leadingSpace && enabled && inBatch && beforeEdit == null)
             composing.appendRapidLetterInBatch(connection, text) else null
-        val accepted = appended ?: if (inBatch) composing.typeInBatch(connection, text, enabled, beforeEdit) else composing.type(connection, text, enabled)
+        val accepted = appended ?: if (inBatch) composing.typeInBatch(connection, text, enabled, beforeEdit, leadingSpace) else composing.type(connection, text, enabled)
         if (accepted && enabled && text.singleOrNull()?.isLetter() == true && typed.length < 64) {
             // Require consecutive real key-down intervals within this word. An edit or pause ends the run.
             rapidRun = if (typed.isEmpty()) tapTime != null else rapidRun &&
@@ -212,8 +214,8 @@ internal class BackspaceEditing {
             .also { clearTapEvidence() }
 
     private fun correctionEvidence(word: String, history: ru.govorun.input.WordComposition.WordHistory): TypedEvidence {
-        if (!word.contentEquals(typed)) return TypedEvidence(word, emptyList(), history.words, emptyList(), adjacentWord = history.adjacent)
-        return TypedEvidence(word, neighbors.toList(), history.words, taps.toList(), typed.length == 2 && rapidPair, history.adjacent, typed.length >= 3 && rapidRun)
+        if (!word.contentEquals(typed)) return TypedEvidence(word, emptyList(), history.words, emptyList(), adjacentWord = history.adjacent, afterComma = history.afterComma)
+        return TypedEvidence(word, neighbors.toList(), history.words, taps.toList(), typed.length == 2 && rapidPair, history.adjacent, typed.length >= 3 && rapidRun, history.afterComma)
     }
 
     fun discardLearningPrefix(word: String) {

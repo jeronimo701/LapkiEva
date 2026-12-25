@@ -2,6 +2,8 @@
 package ru.govorun.keyboard.dictation
 
 import android.view.inputmethod.InputConnection
+import ru.govorun.keyboard.editor.EditorTarget
+import ru.govorun.keyboard.editor.editorSelection
 import ru.govorun.keyboard.editor.clearSlate
 import ru.govorun.keyboard.editor.learningAllowed
 import ru.govorun.keyboard.editor.refreshCase
@@ -39,6 +41,9 @@ private fun KeyboardService.insertTranscript(ic: InputConnection, text: String, 
     clearSlate()
     if (kind == DictationInsertionKind.FINAL) confirmKeptDictation(ic)
     val tracked = kind != DictationInsertionKind.UNTRACKED
+    val finalStart = if (kind == DictationInsertionKind.FINAL && target != null &&
+        !privateMode && isKeyboardToolTextField(currentInputEditorInfo))
+        editorSelection(ic)?.let { minOf(it.first, it.second) } else null
     val inserted = dictationEditor.insert(ic, text, kind,
         allowUndo = tracked && canDeleteDictation(),
         learning = if (tracked && learningAllowed()) ::dictationLearningContext else null,
@@ -50,11 +55,31 @@ private fun KeyboardService.insertTranscript(ic: InputConnection, text: String, 
     else target?.committed(inserted)
     if (inserted != null && tracked) {
         if (!privateMode && isKeyboardToolTextField(currentInputEditorInfo)) {
-            textImprovement.value.confirmInsertion(inserted, append = kind != DictationInsertionKind.FINAL)
+            if (kind == DictationInsertionKind.FINAL && target != null) {
+                val expectedEnd = finalStart?.plus(inserted.length)
+                confirmFinalDictation(target.field, inserted, expectedEnd)
+            } else textImprovement.value.confirmInsertion(inserted, append = kind != DictationInsertionKind.FINAL)
         }
         inputMeter.dictation(text)
     }
     refreshBar()
+}
+
+// FairyVoice delivers FINAL while its phase is still PROCESSING. The ordinary
+// editing connection deliberately stays unavailable until that phase ends.
+private fun KeyboardService.confirmFinalDictation(field: EditorTarget, text: String, expectedEnd: Int?) {
+    val session = dictationEditSession
+    val retryDelays = longArrayOf(40L, 80L, 120L, 160L)
+    fun attempt(index: Int) {
+        if (!ownsEditor(field) || dictationEditSession != session ||
+            privateMode || !isKeyboardToolTextField(currentInputEditorInfo)) return
+        if (!voice.active && textImprovement.value.confirmInsertion(text, expectedEnd = expectedEnd)) {
+            refreshBar()
+        } else if (expectedEnd != null && index < retryDelays.size) {
+            main.postDelayed({ attempt(index + 1) }, retryDelays[index])
+        }
+    }
+    main.post { attempt(0) }
 }
 
 private fun KeyboardService.dictationLearningContext(): DictationEditor.LearningContext {

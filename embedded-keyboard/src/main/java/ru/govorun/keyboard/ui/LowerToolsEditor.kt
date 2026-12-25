@@ -34,8 +34,8 @@ internal fun LowerToolsEditor(preset: LowerTools, slots: List<LowerSlot>, save: 
             handle()
         }
     }
-    if (preset == LowerTools.CUSTOM && slots.size < LowerToolsLayout.MAX_BUTTONS) {
-        TextButton(onClick = { text = ""; adding = true }) { Text("Добавить кнопку") }
+    if (preset == LowerTools.CUSTOM && LowerAction.entries.any { LowerToolsLayout.canAdd(slots, it) }) {
+        TextButton(onClick = { text = ""; adding = true }) { Text("Добавить команду, текст или промежуток") }
     }
     val defaults = LowerToolsLayout.defaults(preset)
     if (defaults.isNotEmpty() && defaults != slots) {
@@ -51,7 +51,10 @@ internal fun LowerToolsEditor(preset: LowerTools, slots: List<LowerSlot>, save: 
             mutableStateOf(edit?.action?.name ?: LowerAction.TEXT.name)
         }
         var choose by rememberSaveable(preset, adding, editingId) { mutableStateOf(false) }
+        var chooseWidth by rememberSaveable(preset, adding, editingId) { mutableStateOf(false) }
+        var gap by rememberSaveable(preset, adding, editingId) { mutableIntStateOf(edit?.gapUnits ?: 2) }
         val selected = LowerAction.valueOf(action)
+        val others = slots.filterNot { it.id == editingId }
         val dismiss = { adding = false; editingId = null }
         AlertDialog(
             onDismissRequest = dismiss,
@@ -63,7 +66,19 @@ internal fun LowerToolsEditor(preset: LowerTools, slots: List<LowerSlot>, save: 
                         DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
                             for (item in LowerAction.entries) DropdownMenuItem(
                                 text = { Text(item.nameInSettings) },
+                                enabled = LowerToolsLayout.canAdd(others, item),
                                 onClick = { action = item.name; choose = false },
+                            )
+                        }
+                    }
+                    if (selected == LowerAction.SPACER) Box {
+                        TextButton(onClick = { chooseWidth = true }) {
+                            Text("Ширина: " + LowerToolsLayout.gapLabels.getValue(gap))
+                        }
+                        DropdownMenu(expanded = chooseWidth, onDismissRequest = { chooseWidth = false }) {
+                            for ((size, label) in LowerToolsLayout.gapLabels) DropdownMenuItem(
+                                text = { Text(label.replaceFirstChar { it.uppercase() }) },
+                                onClick = { gap = size; chooseWidth = false },
                             )
                         }
                     }
@@ -75,11 +90,11 @@ internal fun LowerToolsEditor(preset: LowerTools, slots: List<LowerSlot>, save: 
                 }
             },
             confirmButton = {
-                val available = (adding && slots.size < LowerToolsLayout.MAX_BUTTONS) || edit != null
+                val available = (adding || edit != null) && LowerToolsLayout.canAdd(others, selected)
                 TextButton(enabled = available && (selected != LowerAction.TEXT || LowerToolsLayout.validText(text)),
                     onClick = {
                         val next = LowerSlot(edit?.id ?: UUID.randomUUID().toString(), selected,
-                            if (selected == LowerAction.TEXT) text else "")
+                            if (selected == LowerAction.TEXT) text else "", gap)
                         save(if (edit == null) slots + next else slots.map { if (it.id == edit.id) next else it })
                         dismiss()
                     }) { Text("Сохранить") }

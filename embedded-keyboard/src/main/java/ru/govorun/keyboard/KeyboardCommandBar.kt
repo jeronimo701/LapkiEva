@@ -43,6 +43,13 @@ class KeyboardToolActions internal constructor(
     internal val toggleEdit: () -> Unit = {},
     internal val canRemember: () -> Boolean = { false },
     internal val remember: () -> Unit = {},
+    internal val hasRecentDictation: () -> Boolean = { false },
+    internal val rememberDictation: () -> Unit = {},
+    internal val canMarkRecording: () -> Boolean = { false },
+    internal val recordingMarked: () -> Boolean = { false },
+    internal val markRecording: () -> Unit = {},
+    internal val itDictationState: () -> Int? = { null },
+    internal val toggleItDictation: () -> Boolean = { false },
     internal val dictationStyling: () -> Boolean? = { null },
     internal val displayedDictationStyling: () -> Boolean? = dictationStyling,
     internal val dictationStyleBlock: () -> String? = { null },
@@ -58,7 +65,8 @@ internal enum class KeyboardCommand(val label: Int, val icon: Int) {
     DICTATION_DICTIONARY(R.string.keyboard_add_dictation_term, com.product.ui.R.drawable.ic_dict_tile),
     SELECT_ALL(R.string.keyboard_select_all, R.drawable.ic_keyboard_select_all),
     COPY(R.string.keyboard_copy_selection, R.drawable.ic_keyboard_copy),
-    SWIPE_MODE(R.string.keyboard_command_swipe_mode, R.drawable.ic_keyboard_swipe_mode);
+    SWIPE_MODE(R.string.keyboard_command_swipe_mode, R.drawable.ic_keyboard_swipe_mode),
+    IT_DICTATION(R.string.keyboard_it_dictation, com.product.ui.R.drawable.ic_it_code);
 
     companion object {
         const val ORDER = "keyboard_command_order"
@@ -209,6 +217,20 @@ internal class KeyboardCommandBar(
         context.getString(R.string.keyboard_add_dictation_term), actions.addDictationTerm).withCommandPulse(actions.addDictationTerm).apply { tooltipText = contentDescription }
     private val swipeButton = KeyboardIcons.headerButton(context, KeyboardCommand.SWIPE_MODE.icon,
         context.getString(R.string.keyboard_command_swipe_mode), ::switchSwipeMode).withCommandPulse(::switchSwipeMode)
+    private val itButton = KeyboardIcons.headerButton(context, KeyboardCommand.IT_DICTATION.icon,
+        context.getString(R.string.keyboard_it_dictation), { actions.toggleItDictation(); updateItButton(true) })
+    private fun updateItButton(available: Boolean) {
+        val mode = actions.itDictationState()
+        itButton.contentDescription = context.getString(when(mode) {
+            3 -> R.string.keyboard_it_on
+            2 -> R.string.keyboard_it_off
+            else -> R.string.keyboard_it_missing
+        })
+        itButton.tooltipText = itButton.contentDescription
+        itButton.isEnabled = available && mode != null && mode != 0
+        itButton.alpha = if(mode == 3) 1f else .42f
+        KeyboardIcons.tintHeaderButton(itButton, if(mode == 3) palette.accent else palette.muted)
+    }
     private val buttons = mapOf(
         KeyboardCommand.IMPROVE to improveButton,
         KeyboardCommand.CLIPBOARD to clipboardButton,
@@ -218,6 +240,7 @@ internal class KeyboardCommandBar(
         KeyboardCommand.SETTINGS to settingsButton,
         KeyboardCommand.DICTATION_DICTIONARY to dictionaryButton,
         KeyboardCommand.SWIPE_MODE to swipeButton,
+        KeyboardCommand.IT_DICTATION to itButton,
     )
     private var commandLayout: KeyboardCommandLayout? = null
     private val prefs = Appearance.prefs(context)
@@ -327,6 +350,7 @@ internal class KeyboardCommandBar(
         }
         refreshOrder(retint)
         updateSwipeButton(available)
+        updateItButton(available)
         clipboardButton.isEnabled = clipboardAllowed
         clipboardButton.alpha = if (clipboardAllowed) 1f else .38f
         selectAllButton.isEnabled = available && actions.canSelectAll()

@@ -265,6 +265,7 @@ private fun CommandRow(
                     KeyboardCommand.DICTATION_DICTIONARY -> "Добавляет выделенное слово в личный словарь диктовки."
                     KeyboardCommand.SELECT_ALL -> "Выделяет весь текст в текущем поле."
                     KeyboardCommand.COPY -> "Копирует выделенный текст в буфер обмена."
+                    KeyboardCommand.IT_DICTATION -> "GigaAM-Dev (IT)"
                     KeyboardCommand.SWIPE_MODE -> "Переключает свайп для набора слов и свайп для удаления."
                 }
             }

@@ -25,4 +25,8 @@
     <string name="keyboard_vibration_settings_unavailable">Open the phone settings and look for vibration under Sound.</string>
     <string name="keyboard_fold_action">Collapse keyboard</string>
     <string name="keyboard_expand_action">Expand keyboard</string>
+<string name="keyboard_it_dictation">IT dictation</string>
+<string name="keyboard_it_on">IT dictation enabled</string>
+<string name="keyboard_it_off">IT dictation disabled</string>
+<string name="keyboard_it_missing">Select RNNT and install IT patch</string>
 </resources>

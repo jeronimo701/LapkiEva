@@ -11,6 +11,17 @@ internal class SpaceCursorGesture(stableDensityDpi: Int) {
     var holdDelayMs = 0L
         private set
     private var lastCell = 0
+    var zones = CursorZones()
+    var zone: CursorZones.Hit? = null
+    var lastX = 0f
+    var zoneSampled = false
+    var travel = 0f
+    private val repeat = object : Runnable {
+        var tick: (() -> Unit)? = null
+        override fun run() { tick?.invoke() }
+    }
+    val repeatTask: Runnable get() = repeat
+    fun repeatWith(callback: (() -> Unit)?) { repeat.tick = callback }
     private var motionStartedBeforeHold: Boolean? = null
     private var holdHintVisible = false
     val holding get() = motionStartedBeforeHold == false || motionStartedBeforeHold == null && holdHintVisible
@@ -40,6 +51,10 @@ internal class SpaceCursorGesture(stableDensityDpi: Int) {
     fun reset(delayMs: Long) {
         holdDelayMs = delayMs
         lastCell = 0
+        zone = null
+        zoneSampled = false
+        travel = 0f
+        repeatWith(null)
         motionStartedBeforeHold = null
         holdHintVisible = false
     }

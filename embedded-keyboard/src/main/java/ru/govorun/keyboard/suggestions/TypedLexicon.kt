@@ -375,6 +375,20 @@ internal class TypedLexicon(private val table: RupTable, private val alphabet: C
         return if (adjacent) 0.9 else -0.4
     }
 
+    internal fun russianTapNeighbors(key: Char): List<Pair<Char, Boolean>> {
+        val (column, row) = keyPositions[key] ?: return emptyList()
+        fun centered(row: Int, index: Int) = index + (keyRows.first().length - keyRows[row].length) / 2
+        val x = centered(row, column / 4)
+        return buildList {
+            for (r in maxOf(0, row - 1)..minOf(keyRows.lastIndex, row + 1)) {
+                keyRows[r].forEachIndexed { index, c ->
+                    val dx = kotlin.math.abs(centered(r, index) - x)
+                    if (c != key && dx <= 1) add(c to (r != row && dx == 1))
+                }
+            }
+        }
+    }
+
     fun adjacentKeys(fromLetter: Char, toLetter: Char): Boolean? {
         val from = keyPositions[fromLetter] ?: return null
         val to = keyPositions[toLetter] ?: return null

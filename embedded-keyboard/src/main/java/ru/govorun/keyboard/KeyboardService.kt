@@ -41,7 +41,6 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     lateinit var surface: KeyboardSurface; internal set
     internal lateinit var root: LinearLayout
     internal var lowerTools: LowerToolsRow? = null
-    internal lateinit var rememberRecordingButton: android.widget.TextView
     lateinit var header: KeyboardHeader; internal set
     internal lateinit var voice: Dictation
     internal var status = "Готово"
@@ -71,6 +70,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     internal var pendingTypedSuggestions = false
     internal data class SpaceTap(val end: Int, val time: Long)
     internal var spaceTap: SpaceTap? = null
+    internal var smartPunctuation: PendingPunctuation? = null
     internal val gestures = EditorGestures()
     internal val suggestionFilter by lazy { KeyboardProfanityFilter(assets) }
     private val systemDictionaryState = lazy {
@@ -95,7 +95,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     private val preferenceListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs,key ->
         if (key == HardwareKeyboardMode.PREF || key == null) main.post { onHardwareKeyboardModeChanged() }
         if (key == COMPACT_IN_LANDSCAPE || key == FLOATING_LANDSCAPE_DOCK || key == FLOATING_AUTO_COLLAPSE) main.post { refreshKeyboardSettings() }
-        if (key == KEY_RECORDING_EFFECT) main.post { refreshBar() }
+        if (isRecordingHazePreference(key) || KeyboardDictationActions.owns(key)) main.post { refreshBar() }
         if (key == KeyboardPreferences.SYSTEM_USER_DICTIONARY || key == null) main.post { refreshSystemDictionary() }
         if (key == INLINE_AUTOFILL && !prefs.getBoolean(INLINE_AUTOFILL, false)) clearInlineAutofill()
         if(key in listOf("mode","color","numbers","borders",KeyboardPreferences.HEIGHT,
@@ -104,7 +104,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
                 KeyboardPreferences.HIDE_LETTER_COMMA,KeyboardPreferences.HIDE_LETTER_LANGUAGE,KeyboardPreferences.BOTTOM_COMPRESSION,FLOATING_LANDSCAPE_DOCK)) {
             main.removeCallbacks(reloadAppearance);main.post(reloadAppearance)
         }
-        if (KeyboardScreenProfile.ownsKey(key)) {
+        if (KeyboardScreenProfile.ownsKey(key) || key == SymbolDeck.PREF) {
             main.removeCallbacks(reloadAppearance); main.post(reloadAppearance)
         }
         if (key in KeyboardPreferences.bottomPositionKeys && ::root.isInitialized) {
@@ -112,6 +112,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             main.post { refreshBar() }
         }
         if (LowerToolsLayout.isPreference(key) || key == null) main.post { refreshBar() }
+        if (key in KeyboardAccentKeys.preferenceKeys) main.post { if (::surface.isInitialized) surface.invalidate() }
         if (key in listOf(KeyboardPreferences.SYMBOL_HINTS,
                 KeyboardPreferences.LONG_PRESS_DIGITS, KeyboardPreferences.SYMBOL_HOLD_MS, KeyboardPreferences.KEY_DEPTH,
                 KeyboardPreferences.CURSOR)) {
@@ -172,6 +173,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         typedSuggestions.prepareAutoCorrection(if (Appearance.prefs(this).getString("language", "ru") == "en") "en" else "ru")
         Appearance.prefs(this).registerOnSharedPreferenceChangeListener(preferenceListener)
         voice = Dictation(this, { text, recording ->
+            typedSuggestions.setNeuralVoicePaused(voice.active)
             if (voice.phase != VoicePhase.PROCESSING) dictationEditor.finishProcessing()
             if (!voice.active) dictationTarget = null
             status = text
@@ -205,6 +207,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         inputMeter.start(info, restarting && identity != null && identity == editorIdentity)
         editorIdentity = identity
         invalidateEditor(preserveTypedWord = resumed); voice.stop()
+        typedSuggestions.setNeuralVisible(false)
         password = isKeyboardPasswordInput(info?.inputType ?: 0)
         privateMode = password || (info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
         refreshSystemDictionary()
@@ -225,6 +228,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             info, restarting && visible, surface.compact, hardwareKeyboardMode(), landscapeOpensCompact(),
         )
         visible = true
+        typedSuggestions.setNeuralVisible(!privateMode && !password)
         restoreSelectionForTextEdit(info)
         voice.setVisible(true)
         warmTemplates()
@@ -244,8 +248,8 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         refreshCase(); resize()
         scheduleTypedRefresh()
     }
-    override fun onFinishInputView(finishingInput: Boolean) { lowerTools?.collapse(); if (finishingInput) finishTypedWord(); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onFinishInputView(finishingInput) }
-    override fun onWindowHidden() { visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onWindowHidden() }
+    override fun onFinishInputView(finishingInput: Boolean) { typedSuggestions.setNeuralVisible(false); lowerTools?.collapse(); if (finishingInput) finishTypedWord(); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onFinishInputView(finishingInput) }
+    override fun onWindowHidden() { typedSuggestions.setNeuralVisible(false); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onWindowHidden() }
 
     internal fun scheduleSwipePreparation() {
         if (decodeWorker.isShutdown) return
@@ -263,7 +267,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             }
         }
     }
-    override fun onFinishInput() { finishTypedWord(); invalidateEditor(); voice.stop(); super.onFinishInput(); editorIdentity = null }
+    override fun onFinishInput() { typedSuggestions.setNeuralVisible(false); finishTypedWord(); invalidateEditor(); voice.stop(); super.onFinishInput(); editorIdentity = null }
     internal val backspace = BackspaceEditing()
 
     private data class EditorIdentity(val app: String?, val field: Int, val type: Int, val options: Int)
@@ -295,13 +299,17 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
 
     internal val keyboardEditMaximumCharacters get() = (application as EmbeddedVoiceProvider).keyboardEditMaximumCharacters
 
-    internal val textImprovement = lazy {
+    internal val textImprovement: Lazy<KeyboardTextImprovement> = lazy {
         KeyboardTextImprovement(
             maximumCharacters = keyboardEditMaximumCharacters,
             connection = { currentInputConnection.takeIf { canImproveText() } },
             editor = { currentInputEditorInfo.takeIf(::isKeyboardToolTextField) },
             request = { text, info, style, completed -> voice.improve(text, info, style, completed) },
-            onStateChanged = { refreshBar() },
+            onStateChanged = {
+                val state = textImprovement.value.state
+                typedSuggestions.setNeuralPaused(state == KeyboardEditState.CHECKING || state == KeyboardEditState.WORKING)
+                refreshBar()
+            },
             onApplied = ::afterToolEdit,
             onTooShort = { header.showEditMinimum(it) },
             feedback = ::improvementFeedback,
@@ -392,7 +400,13 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
 
     override fun isRecordingEditor(editor: Long) = editor == epoch && !password && dictationTarget?.field?.let(::ownsEditor) == true
 
+    internal var dictationEditSession = 0L
+        private set
+
+    internal fun invalidatePendingDictationAction() { dictationEditSession++ }
+
     override fun beginDictationEditSession() {
+        invalidatePendingDictationAction()
         dictationEditor.beginDictation()
         resetTextImprovement()
         dictationTarget = captureEditor()?.let { DictationTarget(it, editorSelection(it.connection)) }
@@ -424,6 +438,13 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             val selectionChanged = observeSelectionForTextEdit(c, d)
             if (gestures.activeDeleteRepeat == null && (selectionChanged || (::header.isInitialized && header.showsCompactTextEdit))) refreshBar()
         }
+        if (a != c || b != d) {
+            smartPunctuation?.let { pending ->
+                if (!pending.expects(c, d) && currentInputConnection?.let { pending.matches(it, epoch) } != true &&
+                    !pending.canBeLateSelection(a, b, c, d))
+                    smartPunctuation = null
+            }
+        }
         discardDictationRestoreIfMoved(c, d)
         if ((a != c || b != d) && textImprovement.isInitialized()) textImprovement.value.selectionChanged(c, d)
         val wasRapid = backspace.needsRapidConfirmation
@@ -440,7 +461,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         val selection = c to d
         val dragSelection = gestures.spaceDragSelection
         // The drag already handled this position. An older notification may also arrive after release.
-        if (selection == dragSelection) return
+        if (selection == dragSelection || dragSelection?.let { selection == (it.second to it.first) } == true) return
         // The editor acknowledges our own swipe commit with a selection update.
         val confirmsSwipe = wordEdit.undo?.let {
             it.editor == epoch && it.connection === currentInputConnection && it.end == c

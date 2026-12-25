@@ -8,6 +8,8 @@ import java.io.IOException
 /** Shared immutable binary buffers per IME process; loaded only by background dictionary work. */
 internal object TypingCompletionData {
     private val dictionaries = HashMap<String, TypedLexicon?>()
+    private var yoLoaded = false
+    private var russianYo: RussianYoSpellings? = null
     private var russianHyphens: RussianHyphens? = null
     private var russianLiteralForms: RussianLiteralForms? = null
     private var literalFormsLoaded = false
@@ -57,6 +59,15 @@ internal object TypingCompletionData {
         }
         if (dictionary != null) dictionaries[language] = dictionary
         return dictionary
+    }
+
+    @Synchronized fun yoSpellings(assets: AssetManager): RussianYoSpellings? {
+        if (!yoLoaded) {
+            val lexicon = get(assets) ?: return null
+            russianYo = read(assets, "russian-yo-spellings.bin") { RussianYoSpellings(lexicon, it) }
+            yoLoaded = true
+        }
+        return russianYo
     }
 
     @Synchronized fun literalForms(assets: AssetManager): RussianLiteralForms? {
