@@ -19,6 +19,7 @@ final class LapkiRnntRecognizer implements AutoCloseable {
  private OrtSession decoder;
  private final List<String> pieces;
  private boolean dev;
+ private boolean baseLocal,decoderLocal;
  private LapkiRnntRecognizer(OrtEnvironment runtime,OrtSession encoder,List<String> pieces){
   this.runtime=runtime;this.encoder=encoder;this.pieces=pieces;
  }
@@ -32,27 +33,29 @@ final class LapkiRnntRecognizer implements AutoCloseable {
  static LapkiRnntRecognizer open(Context c,boolean it)throws IOException,OrtException{
   try(var files=new LapkiRnntStore.OpenParts()){
    var base=it?List.of(LapkiRnntStore.ENCODER,LapkiRnntStore.TOKENS):List.of(LapkiRnntStore.ENCODER,LapkiRnntStore.TOKENS,LapkiRnntStore.STOCK);
-   files.add(c,LapkiRnntStore.BASE_ID,base);
-   if(it)files.add(c,LapkiRnntStore.DEV_ID,List.of(LapkiRnntStore.PATCH));
+   boolean baseLocal=files.add(c,LapkiRnntStore.BASE_ID,base);
+   boolean decoderLocal=it?files.add(c,LapkiRnntStore.DEV_ID,List.of(LapkiRnntStore.PATCH)):baseLocal;
    var tokens=Files.readAllLines(files.file(LapkiRnntStore.TOKENS).toPath());
    if(tokens.size()!=1024)throw new IOException("Invalid vocabulary");
    var env=OrtEnvironment.getEnvironment();
    var enc=session(env,files.file(LapkiRnntStore.ENCODER));
    var rec=new LapkiRnntRecognizer(env,enc,tokens);
    try{
-    rec.decoder=session(env,files.file(it?LapkiRnntStore.PATCH:LapkiRnntStore.STOCK));rec.dev=it;
+    rec.decoder=session(env,files.file(it?LapkiRnntStore.PATCH:LapkiRnntStore.STOCK));rec.dev=it;rec.baseLocal=baseLocal;rec.decoderLocal=decoderLocal;
     return rec;
    }catch(OrtException|IOException|RuntimeException|LinkageError failure){rec.close();throw failure;}
   }
  }
  boolean isDev(){return dev;}
+ boolean preferredSource(boolean local){return baseLocal==local&&decoderLocal==local;}
+ String sourceLabel(){return baseLocal==decoderLocal?(baseLocal?"Лапки":"Мешочек"):"Лапки + Мешочек";}
  void switchDecoder(Context c,boolean it)throws IOException,OrtException{
   if(dev==it&&decoder!=null)return;
   // Keep the one encoder; never retain both decoders.
   if(decoder!=null){decoder.close();decoder=null;}
   var part=it?LapkiRnntStore.PATCH:LapkiRnntStore.STOCK;
   try(var files=new LapkiRnntStore.OpenParts()){
-   files.add(c,it?LapkiRnntStore.DEV_ID:LapkiRnntStore.BASE_ID,List.of(part));
+   decoderLocal=files.add(c,it?LapkiRnntStore.DEV_ID:LapkiRnntStore.BASE_ID,List.of(part));
    decoder=session(runtime,files.file(part));dev=it;
   }
  }

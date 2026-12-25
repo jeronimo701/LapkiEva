@@ -43,8 +43,8 @@ android {
             ndk { abiFilters += if (providers.gradleProperty("lapkiArm64").orNull == "true")
                 listOf("arm64-v8a") else listOf("arm64-v8a","x86_64") }
         }
-        versionCode = 35
-        versionName = "1.1.17"
+        versionCode = 36
+        versionName = "1.1.18"
         if (providers.gradleProperty("lapkiArm64").orNull == "true") { ndk { abiFilters += "arm64-v8a" } }
     }
     compileOptions {
@@ -56,11 +56,20 @@ android {
     // The S2 CPU backend loader requires nativeLibraryDir entries, also used by upstream.
     packaging.jniLibs.useLegacyPackaging = true
     packaging.jniLibs.pickFirsts += "lib/x86/libonnxruntime.so"
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-release.pro")
+        }
+    }
     buildFeatures { compose = true }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 val execuTorchArchive: File by rootProject.extra
 dependencies {
+    // FBJNI class metadata references javax.annotation.Nullable; build-time annotations only.
+    compileOnly("com.google.code.findbugs:jsr305:3.0.2")
     implementation(files("libs/sherpa-onnx.aar"))
     implementation(files("libs/onnxruntime-android.aar"))
     implementation("org.apache.commons:commons-compress:1.27.1")

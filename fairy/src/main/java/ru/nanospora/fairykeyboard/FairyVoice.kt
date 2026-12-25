@@ -49,6 +49,8 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     private var generation = 0L
     private var visible = false
     private var capture: Capture? = null
+    private var voiceLease = false
+    private fun releaseVoiceLease(){ if(voiceLease){ voiceLease=false; SharedGiga.endVoice() } }
     private var localWarmup: java.util.concurrent.Future<*>? = null
     private var localDecode: java.util.concurrent.Future<*>? = null
     override var phase = VoicePhase.READY
@@ -87,6 +89,7 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     }
     private fun state(value: VoicePhase, label: String) {
         phase = value
+        if (value != VoicePhase.LISTENING && value != VoicePhase.PROCESSING) releaseVoiceLease()
         render(label, value == VoicePhase.LISTENING)
     }
     @SuppressLint("MissingPermission")
@@ -110,10 +113,14 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         if (!route.apply(recorder)) {
             recorder.release(); route.close(); this.editor.showDictationNotice("Не удалось выбрать микрофон: ${mode.title}"); return
         }
+        if (!SharedGiga.beginVoice()) { recorder.release(); route.close(); this.editor.showDictationNotice("Дождись завершения операции с моделью"); return }
+        voiceLease=true
         try { recorder.startRecording() } catch (_: RuntimeException) {
+            releaseVoiceLease()
             recorder.release(); route.close(); this.editor.showDictationNotice("Микрофон недоступен"); return
         }
         if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            releaseVoiceLease()
             recorder.release(); route.close(); this.editor.showDictationNotice("Микрофон недоступен"); return
         }
         this.editor.beginDictationEditSession()

@@ -39,9 +39,10 @@ final class LapkiLocalSpeechStore {
   }
   return true;
  }
- static synchronized void install(Context c,SharedGiga.Speech s,Uri uri,BooleanSupplier stop,IntConsumer progress)throws IOException{
+ static synchronized void install(Context c,SharedGiga.Speech s,Uri uri,BooleanSupplier stop,IntConsumer progress)throws IOException{install(c,s,uri,stop,progress,false);}
+ static synchronized void install(Context c,SharedGiga.Speech s,Uri uri,BooleanSupplier stop,IntConsumer progress,boolean replace)throws IOException{
   if(uri==null||!"content".equals(uri.getScheme()))throw new IOException("Invalid document");
-  if(ready(c,s))return;
+  if(ready(c,s)&&!replace)return;
   var p=pack(s);File finalDir=dir(c,s);File root=finalDir.getParentFile();
   if(root==null||(!root.isDirectory()&&!root.mkdirs()))throw new IOException("No model storage");
   if(root.getUsableSpace()<p.bytes()+p.installedBytes()+32_000_000L)throw new IOException("Not enough room");
@@ -55,13 +56,33 @@ final class LapkiLocalSpeechStore {
    unpack(archive,stage,p,stop);Files.delete(archive.toPath());
    cancel(stop);
    // Move fresh verified directory as one unit; never overwrite or erase an installed model.
-   if(!ready(c,s))Files.move(stage,finalDir.toPath(),StandardCopyOption.ATOMIC_MOVE);
+   SharedGiga.mutateModels(()->{
+    cancel(stop);
+    if(finalDir.exists()){
+     Path backup=Files.createTempDirectory(root.toPath(),".old-");Files.delete(backup);
+     Files.move(finalDir.toPath(),backup,StandardCopyOption.ATOMIC_MOVE);
+     try{Files.move(stage,finalDir.toPath(),StandardCopyOption.ATOMIC_MOVE);}
+     catch(IOException|RuntimeException failure){Files.move(backup,finalDir.toPath(),StandardCopyOption.ATOMIC_MOVE);throw failure;}
+     clean(backup,p);
+    }else Files.move(stage,finalDir.toPath(),StandardCopyOption.ATOMIC_MOVE);
+   });
    progress.accept(100);
   }finally{
    Files.deleteIfExists(archive.toPath());
    for(var part:p.parts())Files.deleteIfExists(stage.resolve(part.name()));
    Files.deleteIfExists(stage);
   }
+ }
+ static long localBytes(Context c,SharedGiga.Speech s){
+  long n=0;for(var part:pack(s).parts()){File f=new File(dir(c,s),part.name());if(f.isFile())n+=f.length();}return n;
+ }
+ static synchronized void delete(Context c,SharedGiga.Speech s)throws IOException{
+  SharedGiga.mutateModels(()->clean(dir(c,s).toPath(),pack(s)));
+ }
+ private static void clean(Path folder,Pack p)throws IOException{
+  if(Files.isSymbolicLink(folder))throw new IOException("Invalid model folder");
+  for(var part:p.parts())Files.deleteIfExists(folder.resolve(part.name()));
+  try{Files.deleteIfExists(folder);}catch(DirectoryNotEmptyException ignored){}
  }
  private static void cancel(BooleanSupplier stop){if(stop.getAsBoolean())throw new CancellationException();}
  static void unpack(File archive,Path stage,Pack p,BooleanSupplier stop)throws IOException{

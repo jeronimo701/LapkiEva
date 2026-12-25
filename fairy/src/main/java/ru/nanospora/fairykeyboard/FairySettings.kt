@@ -348,65 +348,9 @@ class FairySettings : ComponentActivity() {
     }
 
     @Composable private fun VoiceMenu(anchor: String, openDictionary: () -> Unit, openPersonalRules: () -> Unit) {
-        LapkiRnntSettings(this@FairySettings)
-        var showPicker by rememberSaveable { mutableStateOf(false) }
-        var showCommon by rememberSaveable { mutableStateOf(false) }
-        val localModels: @Composable () -> Unit = {
-            LapkiLocalSpeechSettings(this@FairySettings, bagModels.isNotEmpty()) {
-                selectedSpeech = SharedGiga.selected(this@FairySettings)
-                refreshBagModels()
-            }
+        SettingsSearchAnchor(anchor == "bag") {
+            LapkiSpeechModelsSettings(this@FairySettings, bagAvailability, directTextStatus, ::downloadBag)
         }
-        if (bagAvailability != true) localModels()
-        if (bagAvailability != true) SettingsLinkRow(
-            title = "Общий источник моделей",
-            summary = "Необязательно, если модель уже в Лапках.",
-            onClick = { showCommon = !showCommon },
-        )
-        val active = bagModels.firstOrNull { it.id == selectedSpeech } ?: bagModels.firstOrNull()
-        if (bagAvailability == true || showCommon) indexedSection("Модели из Мешочка Евы", anchor, "bag") {
-            SettingsInfoRow(title = "Диктовка", summary = bagStatus)
-            if (directTextStatus.isNotEmpty())
-                SettingsInfoRow(title = "Стили и перевод", summary = directTextStatus)
-            if (active != null) {
-                val summary = if (selectedSpeech.isNotEmpty() && active.id != selectedSpeech)
-                    "${active.label} · выбранная модель сейчас недоступна" else active.label
-                if (bagModels.size > 1)
-                    SettingsLinkRow(title = "Модель диктовки: $summary", onClick = { showPicker = true })
-                else SettingsInfoRow(title = "Модель диктовки", summary = summary)
-            }
-            if (bagAvailability == true) {
-                SettingsLinkRow(title = "Открыть Мешочек Евы", onClick = {
-                    val launch = packageManager.getLaunchIntentForPackage("ru.nanospora.evabag")
-                    if (launch == null || runCatching { startActivity(launch) }.isFailure) {
-                        refreshBagModels()
-                        Toast.makeText(this, "Не удалось открыть Мешочек Евы", Toast.LENGTH_SHORT).show()
-                    }
-                })
-            } else if (bagAvailability == false) {
-                SettingsLinkRow(title = "Скачать Мешочек Евы", onClick = ::downloadBag)
-            }
-        }
-        if (bagAvailability == true) localModels()
-        if (showPicker && bagModels.size > 1) AlertDialog(
-            onDismissRequest = { showPicker = false },
-            title = { Text("Модель диктовки") },
-            text = {
-                Column {
-                    TextButton(onClick = {
-                        SharedGiga.select(this@FairySettings, "")
-                        selectedSpeech = ""
-                        showPicker = false
-                    }) { Text((if (selectedSpeech.isEmpty()) "✓ " else "") + "Автоматически") }
-                    for (speech in bagModels) TextButton(onClick = {
-                        SharedGiga.select(this@FairySettings, speech.id)
-                        selectedSpeech = speech.id
-                        showPicker = false
-                    }) { Text((if (selectedSpeech == speech.id) "✓ " else "") + speech.label) }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPicker = false }) { Text("Готово") } }
-        )
         SettingsSection(title = "Тень Евы · запасной путь") {
             SettingsInfoRow(title = "Состояние моделей", summary = modelStatus)
             SettingsLinkRow(title = "Открыть модели в Тени Евы", onClick = {

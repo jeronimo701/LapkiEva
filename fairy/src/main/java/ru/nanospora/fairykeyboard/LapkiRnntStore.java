@@ -119,6 +119,8 @@ final class LapkiRnntStore {
    }
    cancel(stop);
    // Fresh verified content atomically installed; existing working folder kept until all downloads pass.
+   SharedGiga.mutateModels(()->{
+   cancel(stop);
    if(dest.exists()){
     Path backup=Files.createTempDirectory(root.toPath(),".old-");
     Files.delete(backup);
@@ -127,10 +129,18 @@ final class LapkiRnntStore {
     catch(IOException|RuntimeException failure){Files.move(backup,dest.toPath(),StandardCopyOption.ATOMIC_MOVE);throw failure;}
     clean(backup,parts);
    }else Files.move(stage,dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
-   prefs(c).edit().remove("bad_"+id).apply();progress.accept(100);
+   prefs(c).edit().remove("bad_"+id).apply();
+   });progress.accept(100);
   }finally{clean(stage,parts);}
  }
+ static long localBytes(Context c,String id){long n=0;for(var part:parts(id)){File f=new File(dir(c,id),part.name());if(f.isFile())n+=f.length();}return n;}
+ static synchronized void delete(Context c,String id)throws IOException{
+  SharedGiga.mutateModels(()->{
+   clean(dir(c,id).toPath(),parts(id));prefs(c).edit().remove("bad_"+id).apply();
+  });
+ }
  private static void clean(Path folder,List<Part> parts)throws IOException{
+  if(Files.isSymbolicLink(folder))throw new IOException("Invalid model folder");
   for(var part:parts)Files.deleteIfExists(folder.resolve(part.name()));
   // Only our fixed files; unknown files are left in a private folder.
   try{Files.deleteIfExists(folder);}catch(DirectoryNotEmptyException ignored){}
@@ -146,14 +156,20 @@ final class LapkiRnntStore {
   private final Map<String,File> files=new HashMap<>();
   private final List<Path> scratch=new ArrayList<>();
   File file(Part p)throws IOException{File f=files.get(p.name());if(f==null)throw new IOException("Missing model part");return f;}
-  void add(Context c,String id,List<Part> requested)throws IOException{
+  boolean add(Context c,String id,List<Part> requested)throws IOException{
+   boolean prefer=SharedGiga.useLocalSpeech(c);
+   IOException first=null;
+   for(boolean local:new boolean[]{prefer,!prefer})try{
+    if(local){
+     if(!localReady(c,id))throw new IOException("Local model missing");
+     try{for(var p:requested){File f=new File(dir(c,id),p.name());verify(f,p);files.put(p.name(),f);}return true;}
+     catch(IOException corrupted){prefs(c).edit().putBoolean("bad_"+id,true).apply();throw corrupted;}
+    }else{addShared(c,id,requested);return false;}
+   }catch(IOException|RuntimeException failure){for(var p:requested)files.remove(p.name());if(first==null)first=failure instanceof IOException io?io:new IOException(failure);}
+   throw first==null?new IOException("Model missing"):first;
+  }
+  private void addShared(Context c,String id,List<Part> requested)throws IOException{
    var full=parts(id);
-   if(localReady(c,id)){
-    try{
-     for(var p:requested){File f=new File(dir(c,id),p.name());verify(f,p);files.put(p.name(),f);}
-     return;
-    }catch(IOException corrupted){for(var p:requested)files.remove(p.name());prefs(c).edit().putBoolean("bad_"+id,true).apply();}
-   }
    // Provider protocol is signature-bound. Check exact pin metadata AND actual bytes.
    Bundle b;
    try{b=c.getContentResolver().call(PROVIDER,"acquire_model_v2",id,null);}catch(RuntimeException e){throw new IOException("Model provider unavailable",e);}

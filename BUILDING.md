@@ -1,15 +1,25 @@
-# Сборка Лапок Евы 1.1.15
+# Сборка LapkiEva 1.1.18
 
-Java 17, Gradle Wrapper 9.6.0, Android SDK 37.1, NDK 28.2.13676358, AGP 9.3.1, Kotlin 2.4.21, Rust с целью aarch64-linux-android и Python 3. Установите Android SDK/NDK и Rust отдельно; локально создайте local.properties с sdk.dir (файл и ключи не входят в архив). Зависимости Gradle получаются из настроенных публичных репозиториев при первом запуске.
+Java 17, Gradle Wrapper 9.6.0, Android SDK 37.1, NDK 28.2.13676358, AGP 9.3.1, Kotlin 2.4.21, Rust target aarch64-linux-android и Python 3. Установите SDK/NDK и Rust отдельно, локальный `local.properties` не входит в архив. Первая сборка получает зависимости из Google Maven, Maven Central и Gradle Plugin Portal.
 
-Из корня архива:
+Обычная сборка ARM64:
 
 ```sh
 bash gradlew :fairy:assembleRelease :fairy:verifyKeyboardRelease -PlapkiArm64=true
 ```
 
-Проверенный выпуск: package ru.nanospora.fairykeyboard, versionName 1.1.15, versionCode 33, Android 12+ (minSdk 31), targetSdk 35, ARM64-v8a; 196/196 задач Gradle (включая lintVitalRelease) выполнены. При проверенной release-сборке в облаке использовался неизменённый Rust swipe decoder из верифицированного выпуска 1.1.12, идентичный соответствующему исходному коду: см. BUILDING-S2.md. Обычная исходная сборка компилирует decoder сценариями embedded-keyboard/swipe/build_native.py; исходники Rust и Cargo.lock включены. Верификация наличия несжатых словарей реализована :fairy:verifyKeyboardRelease.
+R8 в обычном release buildType включён; обфускация и shrinkResources выключены. Консервативные правила находятся в `fairy/proguard-release.pro`; весь собственный код/JNI и отражение сохранены, неиспользуемый код зависимостей оптимизируется. JSR305 подключён как compileOnly из Maven Central: `com.google.code.findbugs:jsr305:3.0.2` (Apache-2.0 по POM; JAR SHA-256 `766ad2a0783f2687962c8ad74ceecc38a28b9f72a2d085ee438b7813e928d0c7`), необходим только для метаданных аннотаций FBJNI, не включается как отдельный runtime dependency.
 
-APK для ARM64 этого релиза выровнен и подписан отдельно; SHA-256 APK `74e4f593613394ac91a57541c0577cf25183658b7d1a655ab096150c60751c64` (126381120 байт); сертификата `3a37ea3125032361ce32634241611cc217f7b167369487be575abf166db62d24`. Исходный код и бинарные ресурсы совпадают с проверенным снимком; после сборки в публичном архиве обновлена лишь документация и её manifest. Воспроизводимость побайтно подписанного APK не обещается: закрытый ключ издателя не включается. Собственные сборки подписывайте собственным ключом; соответствующая подпись нужна для обновления официальной версии и совместимости приложений.
+При сборке данного релиза использованы ранее проверенные неизменные ARM64 выходы native-компонентов: существующая генерация Rust swipe (локальный native-only hook), ранее обработанные NDK native outputs (stripReleaseDebugSymbols не повторялся). Обычный release DSL, R8 и compileOnly Maven-зависимость применены без R8 init-скрипта. Стандартная чистая сборка требует указанного NDK и Rust. Изменений в исходниках свайпа/S2/LLM/native нет. Полное сравнение всех ZIP-записей с проверенной Models-v2 R8 TEST: отличается только AndroidManifest.xml (версия), DEX/нативные библиотеки/модели/ресурсы побитово совпадают. Не заявляется побитовая воспроизводимость подписанного APK или чистой native-сборки на другом компьютере. Подпись выполняется владельцем релиза вне исходного архива.
 
-Предсобранные библиотеки и модель S2 из проверенного снимка включены, со всеми уведомлениями. Подробнее в BUILDING-S2.md и PROJECT-ORIGIN.md. Внешние речевые GigaAM и чат-модели Qwen не поставляются. Старые scripts/download-runtime-assets.sh и scripts/download-sherpa-onnx.sh унаследованы от upstream и не являются инструкцией замены точных включённых ресурсов: для данного снимка используйте файлы из архива с контрольными суммами SOURCE-MANIFEST.json.
+Исходные RUP-словари остаются несжатыми, проверяет `:fairy:verifyKeyboardRelease`. Сборка моделей и лицензии: BUILDING-S2.md, BUILDING-RNNT.md, PROJECT-ORIGIN.md. Внешние голосовые модели GigaAM/Whisper скачиваются из закреплённых источников или предоставляются Мешочком.
+
+Host-проверка политики выбора:
+
+```sh
+javac -d /tmp/lapki-policy fairy/src/main/java/ru/nanospora/fairykeyboard/SpeechModelsPolicy.java tests/host/SpeechModelsPolicyTest.java
+java -cp /tmp/lapki-policy ru.nanospora.fairykeyboard.SpeechModelsPolicyTest
+```
+
+
+Подписанный APK: 93 716 425 байт (89,37 МиБ), SHA-256 `d2347631bb1cbc64e462c0a0e1995f7bab66eaa4ea5fdb6ac8aafe4623b11514`. Сертификат прежний: `3a37ea3125032361ce32634241611cc217f7b167369487be575abf166db62d24`; подпись APK v3 и zipalign проверены.

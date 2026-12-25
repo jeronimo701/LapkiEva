@@ -71,7 +71,22 @@ final class SharedGiga {
  private static OfflineRecognizer model;
  private static LapkiRnntRecognizer rnnt;
  private static Speech loadedSpeech;
- private static boolean loadedLocal;
+ private static boolean loadedLocal,loadedPreference;
+ private static String actualWarning;
+ private static final Object USAGE=new Object();
+ private static boolean voiceActive,mutationActive;
+ static boolean beginVoice(){synchronized(USAGE){if(mutationActive||voiceActive)return false;voiceActive=true;return true;}}
+ static void endVoice(){synchronized(USAGE){voiceActive=false;}}
+ static boolean busy(){synchronized(USAGE){return voiceActive||mutationActive;}}
+ @FunctionalInterface interface Mutation {void run()throws IOException;}
+ static void mutateModels(Mutation action)throws IOException{
+  synchronized(USAGE){if(voiceActive||mutationActive)throw new IOException("Dictation active");mutationActive=true;}
+  Future<?> future=WORK.submit(()->{try{close();action.run();}finally{synchronized(USAGE){mutationActive=false;}}return null;});
+  boolean interrupted=false;
+  try{for(;;)try{future.get();return;}catch(InterruptedException e){interrupted=true;}}
+  catch(ExecutionException e){if(e.getCause() instanceof IOException io)throw io;if(e.getCause() instanceof RuntimeException re)throw re;throw new IOException(e.getCause());}
+  finally{if(interrupted)Thread.currentThread().interrupt();}
+ }
  private static ScheduledFuture<?> idle;
  private static final long IDLE_SECONDS=90;
 
@@ -80,7 +95,7 @@ final class SharedGiga {
   return false;
  }
  static boolean useLocalSpeech(Context c) {
-  return c.getSharedPreferences(PREF,0).getBoolean("use_local",false) || !providerInstalled(c);
+  return c.getSharedPreferences(PREF,0).getBoolean("use_local",!providerInstalled(c));
  }
  static void useLocalSpeech(Context c,boolean local) {
   c.getSharedPreferences(PREF,0).edit().putBoolean("use_local",local).apply();
@@ -107,7 +122,7 @@ final class SharedGiga {
     long loaded=SystemClock.elapsedRealtime();
     float[] samples=new float[pcm.length/2];
     for(int i=0,j=0;i<samples.length;i++,j+=2)samples[i]=(short)((pcm[j]&255)|(pcm[j+1]<<8))/32768f;
-    text=decode(samples);
+    text=decode(samples);warning=actualWarning;
     android.util.Log.i("LapkiLocalAsr","modelMs="+(loaded-start)+" decodeMs="+(SystemClock.elapsedRealtime()-loaded));
    } catch (IOException|RuntimeException|LinkageError e){
     close();
@@ -115,8 +130,8 @@ final class SharedGiga {
      warning=LapkiRnntStore.IT.equals(preferred)?"IT недоступен; обычная модель":"RNNT недоступна; обычная модель";
      LapkiRnntStore.selectIt(app,false);
      float[] retry=new float[pcm.length/2];for(int i=0,j=0;i<retry.length;i++,j+=2)retry[i]=(short)((pcm[j]&255)|(pcm[j+1]<<8))/32768f;
-     if(LapkiRnntStore.IT.equals(preferred))try{open(app,LapkiRnntStore.NORMAL);text=decode(retry);}catch(IOException|RuntimeException|LinkageError ignored){close();}
-     if(text==null){LapkiRnntStore.selectNormal(app,false);try{open(app,selected(app));text=decode(retry);}catch(IOException|RuntimeException|LinkageError ignored){close();}}
+     if(LapkiRnntStore.IT.equals(preferred))try{open(app,LapkiRnntStore.NORMAL);text=decode(retry);if(actualWarning!=null)warning+=" · "+actualWarning;}catch(IOException|RuntimeException|LinkageError ignored){close();}
+     if(text==null){LapkiRnntStore.selectNormal(app,false);try{open(app,selected(app));text=decode(retry);if(actualWarning!=null)warning+=" · "+actualWarning;}catch(IOException|RuntimeException|LinkageError ignored){close();}}
     }
     android.util.Log.w("LapkiLocalAsr","Local model unavailable: "+e.getClass().getSimpleName());
    } finally {expire();}
@@ -128,19 +143,37 @@ final class SharedGiga {
   var stream=model.createStream();try{stream.acceptWaveform(samples,16000);model.decode(stream);return model.getResult(stream).getText().trim();}finally{stream.release();}
  }
  private static void open(Context c,String preferred)throws IOException{
+  actualWarning=null;
+  boolean preferLocal=useLocalSpeech(c);
   if(LapkiRnntStore.isRnnt(preferred)){
    boolean it=LapkiRnntStore.IT.equals(preferred);
    if(!LapkiRnntStore.available(c,LapkiRnntStore.BASE_ID)||(it&&!LapkiRnntStore.available(c,LapkiRnntStore.DEV_ID)))throw new IOException("RNNT model missing");
-   try{if(rnnt==null){close();rnnt=LapkiRnntRecognizer.open(c,it);}else rnnt.switchDecoder(c,it);return;}catch(ai.onnxruntime.OrtException e){close();throw new IOException(e);}
+   try{
+    if(rnnt==null||loadedPreference!=preferLocal){close();rnnt=LapkiRnntRecognizer.open(c,it);}
+    else rnnt.switchDecoder(c,it);
+    loadedPreference=preferLocal;
+    if(!rnnt.preferredSource(preferLocal))actualWarning="Источник недоступен: используется "+(it?"GigaAM-Dev (IT)":"GigaAM v4 RNNT")+" · "+rnnt.sourceLabel();
+    return;
+   }catch(ai.onnxruntime.OrtException e){close();throw new IOException(e);}
   }
   if(rnnt!=null)close();
-  // Recording snapshots the preference; only use the cache if this selection resolves to it.
-  final boolean preferLocal=useLocalSpeech(c);
-  final var shared=preferLocal?List.<Speech>of():ready(c);
-  final boolean local=preferLocal||shared.isEmpty();
-  var candidates=local?localReady(c):shared;
-  var speech=choose(candidates,preferred);
-  if(speech==null){close();throw new FileNotFoundException("No compatible model installed");}
+  var local=localReady(c);var shared=ready(c);
+  var first=preferLocal?local:shared;var second=preferLocal?shared:local;
+  ArrayList<Speech> ordered=new ArrayList<>();
+  if(!preferred.isEmpty())for(var speech:Speech.values())if(speech.id.equals(preferred))ordered.add(speech);
+  for(var set:List.of(first,second))for(var speech:set)if(!ordered.contains(speech))ordered.add(speech);
+  for(var speech:ordered)for(boolean useLocal:new boolean[]{preferLocal,!preferLocal}){
+   if(!(useLocal?local:shared).contains(speech))continue;
+   try{
+    openCtc(c,speech,useLocal);
+    if(useLocal!=preferLocal||(!preferred.isEmpty()&&!preferred.equals(speech.id)))
+     actualWarning="Используется "+speech.label+" · "+(useLocal?"Лапки":"Мешочек")+" (выбранная модель или источник недоступны)";
+    return;
+   }catch(IOException|RuntimeException|LinkageError unavailable){close();}
+  }
+  close();throw new FileNotFoundException("No compatible model installed");
+ }
+ private static void openCtc(Context c,Speech speech,boolean local)throws IOException{
   if(model!=null&&loadedSpeech==speech&&loadedLocal==local)return;
   close();
   var staged=new ArrayList<ParcelFileDescriptor>();
