@@ -18,12 +18,15 @@ final class DictationDictionary {
     static final int MAX_BYTES=64*1024;
     private static final int MAX_ALIASES=500;
     private static final String WORD="[\\p{L}\\p{M}\\p{N}]";
-    record Rule(List<String> aliases,String target) {
+    record Rule(List<String> aliases,String target,boolean sensitive) {
         Rule { aliases=List.copyOf(aliases); }
     }
+    static final String HEADER="# lapki-dictation-v2";
+    private static final Pattern LITERAL_MARKER=Pattern.compile(" (\\\\*)\\[Aa\\]$");
     private final List<Rule> rules;
+    private final boolean v2;
 
-    private DictationDictionary(Collection<Rule> rules) { this.rules=List.copyOf(rules); }
+    private DictationDictionary(Collection<Rule> rules,boolean v2) { this.rules=List.copyOf(rules); this.v2=v2; }
 
     static DictationDictionary parse(String input) {
         if(input.length()>MAX_BYTES||input.getBytes(StandardCharsets.UTF_8).length>MAX_BYTES)
@@ -32,6 +35,7 @@ final class DictationDictionary {
         ArrayList<Rule> rules=new ArrayList<>();
         Map<String,Integer> seen=new LinkedHashMap<>();
         String[] lines=input.split("\\r\\n|\\r|\\n",-1);
+        boolean v2=lines.length>0&&lines[0].trim().equals(HEADER);
         for(int i=0;i<lines.length;i++) {
             String line=lines[i].trim();
             if(line.isEmpty()||line.startsWith("#"))continue;
@@ -42,6 +46,14 @@ final class DictationDictionary {
             if(separator<0)separator=equals;
             if(separator<=0)throw invalid(i,"ожидается «вариант = замена».");
             String target=line.substring(separator+separatorLength).trim();
+            boolean sensitive=false;
+            if(v2){
+                if(target.endsWith(" [Aa]")){sensitive=true;target=target.substring(0,target.length()-5).stripTrailing();}
+                else if(target.equals("[Aa]")){sensitive=true;target="";}
+                Matcher escaped=LITERAL_MARKER.matcher(target);
+                if(escaped.find()&&!escaped.group(1).isEmpty())target=target.substring(0,escaped.start()+1)+target.substring(escaped.start()+2);
+                else if(target.matches("\\\\+\\[Aa\\]"))target=target.substring(1);
+            }
             if(!safe(target)||target.length()>512)throw invalid(i,"недопустимая или слишком длинная замена.");
             ArrayList<String> aliases=new ArrayList<>();
             for(String raw:line.substring(0,separator).split(",",-1)) {
@@ -53,9 +65,9 @@ final class DictationDictionary {
                 if(seen.size()>MAX_ALIASES)throw invalid(i,"допустимо до "+MAX_ALIASES+" вариантов.");
                 aliases.add(alias);
             }
-            rules.add(new Rule(aliases,target));
+            rules.add(new Rule(aliases,target,sensitive));
         }
-        DictationDictionary result=new DictationDictionary(rules);
+        DictationDictionary result=new DictationDictionary(rules,v2);
         if(result.text().getBytes(StandardCharsets.UTF_8).length>MAX_BYTES)
             throw new IllegalArgumentException("Словарь после форматирования больше 64 КБ.");
         return result;
@@ -75,9 +87,25 @@ final class DictationDictionary {
     int aliases() { return rules.stream().mapToInt(rule->rule.aliases.size()).sum(); }
     String text() {
         StringBuilder text=new StringBuilder();
-        for(Rule rule:rules)text.append(String.join(", ",rule.aliases)).append(" = ").append(rule.target).append('\n');
+        if(v2)text.append(HEADER).append('\n');
+        for(Rule rule:rules){
+            text.append(String.join(", ",rule.aliases)).append(" = ").append(v2?escapedTarget(rule.target):rule.target);
+            if(v2&&rule.sensitive)text.append(" [Aa]");
+            text.append('\n');
+        }
         return text.toString();
     }
+    private static String escapedTarget(String target){
+        Matcher escaped=LITERAL_MARKER.matcher(target);
+        if(escaped.find())return target.substring(0,escaped.start()+1)+"\\"+target.substring(escaped.start()+1);
+        if(target.matches("\\\\*\\[Aa\\]"))return "\\"+target;
+        return target;
+    }
+    static String editorText(String old){
+        DictationDictionary d=parse(old);
+        return d.v2?old:new DictationDictionary(d.rules,true).text();
+    }
+    static String literalTarget(String target){return escapedTarget(target);}
     DictationDictionary merge(DictationDictionary incoming) {
         Set<String> replacements=new java.util.HashSet<>();
         for(Rule rule:incoming.rules)for(String alias:rule.aliases)replacements.add(key(alias));
@@ -85,10 +113,10 @@ final class DictationDictionary {
         for(Rule rule:rules) {
             List<String> remaining=new ArrayList<>();
             for(String alias:rule.aliases)if(!replacements.contains(key(alias)))remaining.add(alias);
-            if(!remaining.isEmpty())merged.add(new Rule(remaining,rule.target));
+            if(!remaining.isEmpty())merged.add(new Rule(remaining,rule.target,rule.sensitive));
         }
         merged.addAll(incoming.rules);
-        return parse(new DictationDictionary(merged).text());
+        return parse(new DictationDictionary(merged,v2||incoming.v2).text());
     }
     private record Match(int end,String replacement) {}
     String apply(String source) {
@@ -96,7 +124,7 @@ final class DictationDictionary {
         TreeMap<Integer,Match> matches=new TreeMap<>();
         for(Rule rule:rules)for(String alias:rule.aliases) {
             Pattern pattern=Pattern.compile("(?<!"+WORD+")"+Pattern.quote(alias)+"(?!"+WORD+")",
-                Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
+                rule.sensitive?0:Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
             Matcher matcher=pattern.matcher(source);
             while(matcher.find()) {
                 int start=matcher.start(),end=matcher.end();

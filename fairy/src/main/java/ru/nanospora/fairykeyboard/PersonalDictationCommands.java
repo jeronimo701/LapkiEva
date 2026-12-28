@@ -14,6 +14,7 @@ final class PersonalDictationCommands {
  private record Rule(String before,String after){}
  private static List<Rule> parse(String value){
   if(value.length()>MAX_LENGTH)throw new IllegalArgumentException();
+  value=value.replaceAll("(?m)^[\\t ]*#.*(?:\\R|$)","");
   var matcher=COMMAND.matcher(value);
   var rules=new ArrayList<Rule>();
   int pos=0;

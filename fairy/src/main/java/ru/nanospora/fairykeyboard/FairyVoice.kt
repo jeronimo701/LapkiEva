@@ -219,6 +219,7 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         var smallestFallback = initialSeconds
         var refinements = 0
         val all = StringBuilder()
+        val pieces = ArrayList<String>()
         var warned: String? = null
         var legacy = false
         var activeModel = selectedModel
@@ -226,7 +227,16 @@ internal class FairyVoice(private val service: InputMethodService, private val e
         fun finish(label: String, successful: Boolean) {
             if (processingPcm !== audio) return
             val eligible = valid()
-            val text = if (successful && eligible) LapkiDictationSettings.transcript(service, all.toString()) else ""
+            val wholeResult = successful && eligible && runCatching {
+                val connection = service.currentInputConnection ?: return@runCatching false
+                connection.getSelectedText(0).isNullOrEmpty() &&
+                    DictationFinalPunctuation.standalone(
+                        connection.getTextBeforeCursor(128, 0)?.toString() ?: return@runCatching false,
+                        connection.getTextAfterCursor(128, 0)?.toString() ?: return@runCatching false)
+            }.getOrDefault(false)
+            val text = if (successful && eligible) LapkiDictationSettings.transcript(service,
+                DictationFinalPunctuation.compose(pieces, wholeResult && LapkiDictationSettings.cleanup(service)),
+                wholeResult) else ""
             val note = if (saveNote && eligible && audio.size() <= LongDictationPcm.NOTE_LIMIT) runCatching { audio.note() }.getOrNull() else null
             val tooLong = saveNote && eligible && successful && audio.size() > LongDictationPcm.NOTE_LIMIT
             val recovered = !successful && eligible && all.isNotBlank()
@@ -267,6 +277,7 @@ internal class FairyVoice(private val service: InputMethodService, private val e
                 if (!valid()) { finish("Готово", false); return }
                 if (text == null) { finish("Не удалось распознать всю запись", false); return }
                 LongDictationPcm.join(all, text)
+                pieces.add(text)
                 next(i + 1)
             }
             fun viaLegacy() {

@@ -21,8 +21,23 @@ final class DictationProfanity {
   rule("с(у)к(?:а|и|е|у|ой|ою|ам|ами|ах)"),
   rule("п(и)дор(?:а|у|ом|е|ы|ов|ам|ами|ах)?")
  };
+ enum Mode { OFF, PARTIAL, FULL_STARS, FULL_HASH, REPLACE;
+  static Mode stored(String value, boolean legacy) {
+   try{return value==null?(legacy?PARTIAL:OFF):valueOf(value);}
+   catch(IllegalArgumentException invalid){return legacy?PARTIAL:OFF;}
+  }
+ }
+ static final String DEFAULT_REPLACEMENT="[цензура]";
+ static final int MAX_REPLACEMENT=128;
+ static String validReplacement(String value){
+  return value!=null&&!value.codePoints().allMatch(cp->Character.isWhitespace(cp)||Character.isSpaceChar(cp))&&value.length()<=MAX_REPLACEMENT
+      &&value.codePoints().noneMatch(Character::isISOControl)?value:DEFAULT_REPLACEMENT;
+ }
  static String apply(String text,boolean enabled){
-  if(!enabled||text.isEmpty())return text;
+  return apply(text,enabled?Mode.PARTIAL:Mode.OFF,DEFAULT_REPLACEMENT);
+ }
+ static String apply(String text,Mode mode,String replacement){
+  if(mode==Mode.OFF||text.isEmpty())return text;
   var tokens=TOKEN.matcher(text);
   StringBuilder out=null;
   int copied=0;
@@ -33,9 +48,22 @@ final class DictationProfanity {
     var match=rule.matcher(word);
     if(!match.matches())continue;
     if(out==null)out=new StringBuilder(text.length());
-    int hide=tokens.start()+match.start(1);
-    out.append(text,copied,hide).append('#');
-    copied=tokens.start()+match.end(1);
+    if(mode==Mode.PARTIAL){
+     int hide=tokens.start()+match.start(1);
+     out.append(text,copied,hide).append('#');
+     copied=tokens.start()+match.end(1);
+    }else{
+     out.append(text,copied,tokens.start());
+     if(mode==Mode.REPLACE)out.append(validReplacement(replacement));
+     else {
+      // A combining stress mark is not an additional letter.
+      int count=(int)word.codePoints().filter(cp->Character.getType(cp)!=Character.NON_SPACING_MARK
+          &&Character.getType(cp)!=Character.COMBINING_SPACING_MARK
+          &&Character.getType(cp)!=Character.ENCLOSING_MARK).count();
+      for(int i=0;i<count;i++)out.append(mode==Mode.FULL_STARS?'*':'#');
+     }
+     copied=tokens.end();
+    }
     break;
    }
   }

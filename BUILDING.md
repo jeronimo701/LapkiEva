@@ -27,3 +27,15 @@ java -cp /tmp/lapki-policy ru.nanospora.fairykeyboard.SpeechModelsPolicyTest
 
 ## 1.1.19
 Same release build, native cache verified by SHA-256. AndroidManifest.xml is the only ZIP member changed between the tested test6 and 1.1.19 unsigned APK. For exact build verification use :fairy:verifyKeyboardRelease and SHA256SUMS.txt. See QA-LapkiEva-1.1.19.md.
+
+
+## Candidate 1.1.20
+Same pinned toolchain as 1.1.19. Run tests/host/run-1.1.20.ps1 for host tests. Host and Android release build passed; current candidate signed by original certificate. Previous hashes above describe older releases only. Use original production certificate and :fairy:verifyKeyboardRelease.
+
+
+## Candidate 1.1.21
+Same pinned build toolchain and verified native cache from 1.1.19 (unchanged through 1.1.20). Run tests/host/run-1.1.21.ps1. Original certificate, offline R8/lint and verifyKeyboardRelease passed. Embedded Markdown must remain byte-identical to root DEFAULT-RULES-1.1.21.md.
+
+
+## Candidate 1.1.22
+Same pinned build toolchain and verified native cache from 1.1.19 (unchanged through 1.1.21). Run tests/host/run-1.1.22.ps1. Original certificate, offline R8/lint and verifyKeyboardRelease passed. Embedded Markdown must remain byte-identical to root DEFAULT-RULES-1.1.22.md.

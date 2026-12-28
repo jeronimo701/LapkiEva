@@ -10,6 +10,7 @@ internal fun fairyShortcut(prefix: CharSequence, offset: Int, config: String,
     if (match.value.length > 30 || (match.range.first == 0 && offset > 0)) return null
     val source = match.value
     val result = config.lineSequence().mapNotNull { row ->
+        if (row.trimStart().startsWith("#")) return@mapNotNull null
         val separator = row.indexOf('→')
         if (separator <= 0) return@mapNotNull null
         val alias = row.substring(0, separator).trim()

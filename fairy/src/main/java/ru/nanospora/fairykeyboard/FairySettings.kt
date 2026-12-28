@@ -16,6 +16,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +35,11 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Regular
 import com.adamglin.phosphoricons.regular.*
@@ -285,7 +293,7 @@ class FairySettings : ComponentActivity() {
     @Composable private fun TypingMenu(anchor: String) {
         val prefs = remember { Appearance.prefs(this) }
         var shortcuts by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-            val saved = prefs.getString("fairy_shortcuts", "").orEmpty()
+            val saved = prefs.getString("fairy_shortcuts", null) ?: EditorExamples.TYPING
             mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
         }
         val shortcutFocus = remember { FocusRequester() }
@@ -308,6 +316,8 @@ class FairySettings : ComponentActivity() {
             }
         }
         indexedSection("Автозамены", anchor, "replacements") {
+            EditorHelpEntry(0)
+            SettingsInfoRow(title = "Как работают автозамены", summary = "Введите слово и результат через →. Замена срабатывает при наборе, не при диктовке. Строки с # — отключённые примеры; уберите # и пробел и нажмите «Сохранить», чтобы включить нужную.")
             SettingsSwitchRow(title = "Учитывать регистр по умолчанию",
                 summary = "Пометка [Aa] в конце строки меняет это правило на противоположное только для неё.",
                 checked = shortcutCaseSensitive, onCheckedChange = {
@@ -316,10 +326,8 @@ class FairySettings : ComponentActivity() {
                 })
             SettingsInfoRow(title = "По одной замене на строку",
                 summary = "Например, хх → =). Пробелы вокруг стрелки необязательны. Нажми пробел при наборе или выбери подсказку.")
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
+            EditorToolbar {
+                EditorChip("→ Замена") {
                     val text = shortcuts.text
                     val start = shortcuts.selection.min
                     val end = shortcuts.selection.max
@@ -327,20 +335,22 @@ class FairySettings : ComponentActivity() {
                         shortcuts = TextFieldValue(text.replaceRange(start, end, "→"), TextRange(start + 1))
                         shortcutFocus.requestFocus()
                     }
-                }, modifier = Modifier.padding(start = 8.dp)) { Text("Вставить →") }
-                TextButton(onClick = ::toggleShortcutCaseForLine) { Text("[Aa]") }
-                TextButton(onClick = {
+                }
+                EditorChip("[Aa] Регистр", ::toggleShortcutCaseForLine)
+                EditorChip("Сохранить") {
                     prefs.edit().putString("fairy_shortcuts", shortcuts.text).apply()
                     Toast.makeText(this@FairySettings, "Настройки сохранены", Toast.LENGTH_SHORT).show()
-                }) { Text("Сохранить") }
+                }
             }
             OutlinedTextField(value = shortcuts, onValueChange = { if (it.text.length <= 16000) shortcuts = it },
                 label = { Text("Мои автозамены") }, minLines = 3,
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp).focusRequester(shortcutFocus))
+            if (shortcuts.text.isBlank()) SettingsLinkRow(title="Вставить примеры",onClick={ shortcuts=TextFieldValue(EditorExamples.TYPING,TextRange(EditorExamples.TYPING.length)) })
         }
     }
 
     @Composable private fun QwenStylesMenu() {
+        SettingsSection { EditorHelpEntry(3) }
         SettingsSection(title = "Пользовательские стили Qwen") {
             SettingsInfoRow(title = "Три редактируемых стиля",
                 summary = "Измени название и промпт, затем нажми «Сохранить». Название появится в меню Qwen. Изменённые промпты работают напрямую с Qwen3.5 2B из Мешочка Евы, без Тени. Обычные стили не меняются.")
@@ -426,7 +436,10 @@ class FairySettings : ComponentActivity() {
     @Composable private fun DictationRuleSettings(anchor: String, openDictionary: () -> Unit, openPersonalRules: () -> Unit) {
         var smart by remember { mutableStateOf(LapkiDictationSettings.smart(this)) }
         var period by remember { mutableStateOf(LapkiDictationSettings.period(this)) }
-        var mask by remember { mutableStateOf(LapkiDictationSettings.mask(this)) }
+        var cleanup by remember { mutableStateOf(LapkiDictationSettings.cleanup(this)) }
+        var maskMode by remember { mutableStateOf(LapkiDictationSettings.maskMode(this)) }
+        var chooseMask by remember { mutableStateOf(false) }
+        var replacement by rememberSaveable { mutableStateOf(LapkiDictationSettings.maskText(this)) }
         var pauseMusic by remember { mutableStateOf(LapkiDictationSettings.pauseMusic(this)) }
         var duration by remember { mutableStateOf(LapkiDictationSettings.durationMinutes(this)) }
         var chunkSeconds by remember { mutableStateOf(LapkiDictationSettings.debugChunkSeconds(this)) }
@@ -468,9 +481,44 @@ class FairySettings : ComponentActivity() {
             SettingsSwitchRow(title = "Добавлять точку в конце",
                 summary = "Для готового текста в конце поля. Не добавляет точку к ссылкам и адресам.",
                 checked = period, onCheckedChange = { period = it; LapkiDictationSettings.setPeriod(this, it) })
-            SettingsSwitchRow(title = "Скрывать мат",
-                summary = "Заменяет одну букву решёткой. На ручной набор не влияет.",
-                checked = mask, onCheckedChange = { mask = it; LapkiDictationSettings.setMask(this, it) })
+            SettingsSwitchRow(title = "Аккуратная коррекция пунктуации",
+                summary = "Только в конце полной диктовки: очевидные кавычки, скобки и пробелы. Не меняет код и ссылки.",
+                checked = cleanup, onCheckedChange = { cleanup = it; LapkiDictationSettings.setCleanup(this, it) })
+            fun modeLabel(mode: DictationProfanity.Mode) = when (mode) {
+                DictationProfanity.Mode.OFF -> "Выключен"
+                DictationProfanity.Mode.PARTIAL -> "Одна буква (#)"
+                DictationProfanity.Mode.FULL_STARS -> "Всё слово (*)"
+                DictationProfanity.Mode.FULL_HASH -> "Всё слово (#)"
+                DictationProfanity.Mode.REPLACE -> "Свой текст"
+            }
+            SettingsLinkRow(title = "Фильтр мата: ${modeLabel(maskMode)}",
+                summary = "Только распознанный текст. Ручной ввод не изменяется.",
+                onClick = { chooseMask = true })
+            if (chooseMask) ProductChoiceSheet(title = "Фильтр мата", selected = maskMode,
+                options = DictationProfanity.Mode.values().toList(), optionLabel = { modeLabel(it) },
+                optionDescription = { mode ->
+                    when (mode) {
+                        DictationProfanity.Mode.OFF -> "Не заменять слова."
+                        DictationProfanity.Mode.PARTIAL -> "Прежний режим: скрывается одна буква."
+                        DictationProfanity.Mode.FULL_STARS -> "По звёздочке на каждую букву."
+                        DictationProfanity.Mode.FULL_HASH -> "По решётке на каждую букву."
+                        DictationProfanity.Mode.REPLACE -> "Целиком заменить найденное слово своим текстом."
+                    }
+                },
+                onSelected = { maskMode = it; LapkiDictationSettings.setMaskMode(this, it) },
+                onDismissRequest = { chooseMask = false })
+            if (maskMode == DictationProfanity.Mode.REPLACE) {
+                OutlinedTextField(value = replacement,
+                    onValueChange = { if (it.length <= DictationProfanity.MAX_REPLACEMENT && it.none { ch -> ch.isISOControl() }) replacement = it },
+                    label = { Text("Текст замены") }, modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    singleLine = true, supportingText = { Text("До 128 символов. Сохраните непустой текст.") })
+                SettingsLinkRow(title = "Сохранить текст замены", onClick = {
+                    if (replacement.isNotBlank()) {
+                        LapkiDictationSettings.setMaskText(this, replacement)
+                        replacement = LapkiDictationSettings.maskText(this)
+                    } else Toast.makeText(this, "Введите текст замены", Toast.LENGTH_SHORT).show()
+                })
+            }
             SettingsSwitchRow(title = "Применять словарь диктовки",
                 summary = "Выключает замены в диктовке, но не удаляет сохранённые термины.",
                 checked = dictionary, onCheckedChange = { dictionary = it; LapkiDictationSettings.setDictionaryEnabled(this, it) })
@@ -479,47 +527,197 @@ class FairySettings : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable private fun EditorToolbar(content: @Composable () -> Unit) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) { content() }
+    }
+
+    @Composable private fun EditorChip(label: String, action: () -> Unit) {
+        OutlinedButton(
+            onClick = action,
+            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            shape = MaterialTheme.shapes.medium,
+            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
+        ) { Text(label, softWrap = true) }
+    }
+
+    @Composable private fun EditorHelpEntry(section: Int) {
+        var opened by rememberSaveable { mutableStateOf(false) }
+        SettingsLinkRow(title = "Справка и примеры", summary = "Синтаксис, правила и копируемые шаблоны", onClick = { opened = true })
+        if (opened) EditorHelpDialog(section) { opened = false }
+    }
+
+    @Composable private fun EditorHelpDialog(section: Int, close: () -> Unit) {
+        val blocks = remember {
+            runCatching {
+                assets.open("DEFAULT-RULES-1.1.22.md").bufferedReader(Charsets.UTF_8).use {
+                    EditorHelpDocument.parse(it.readText())
+                }
+            }.getOrDefault(emptyList())
+        }
+        val state = rememberLazyListState(initialFirstVisibleItemIndex = EditorHelpDocument.sectionIndex(blocks, section))
+        val clipboard = remember { getSystemService(ClipboardManager::class.java) }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.92f),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(Modifier.fillMaxSize().padding(12.dp)) {
+                    Text("Справка по правилам", style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() }.padding(bottom = 8.dp))
+                    if(blocks.isEmpty()) {
+                        Text("Не удалось открыть встроенную справку.", modifier = Modifier.weight(1f))
+                    } else {
+                        LazyColumn(state = state, modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(blocks) { block ->
+                                when(block.kind()) {
+                                    EditorHelpDocument.Kind.TITLE, EditorHelpDocument.Kind.SECTION ->
+                                        Text(block.text(), style=MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier=Modifier.semantics { heading() })
+                                    EditorHelpDocument.Kind.SUBHEADING ->
+                                        Text(block.text(), style=MaterialTheme.typography.titleSmall,
+                                            modifier=Modifier.semantics { heading() })
+                                    EditorHelpDocument.Kind.PARAGRAPH ->
+                                        Text(block.text().replace("**",""),style=MaterialTheme.typography.bodyMedium)
+                                    EditorHelpDocument.Kind.EXAMPLE ->
+                                        Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceVariant) {
+                                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                                Text(block.text(),style=MaterialTheme.typography.bodyMedium,
+                                                    fontFamily=FontFamily.Monospace,softWrap=true)
+                                                TextButton(enabled=clipboard!=null,onClick={
+                                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Пример правил",block.text()))
+                                                    Toast.makeText(this@FairySettings,"Пример скопирован",Toast.LENGTH_SHORT).show()
+                                                }) { Text("Копировать пример") }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick=close,modifier=Modifier.align(Alignment.End)) { Text("Закрыть") }
+                }
+            }
+        }
+    }
+
     @Composable private fun PersonalRulesMenu() {
-        var draft by rememberSaveable { mutableStateOf(LapkiDictationSettings.personalRules(this)) }
+        var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+            val saved = if (LapkiDictationSettings.hasPersonalRules(this)) LapkiDictationSettings.personalRules(this) else EditorExamples.PERSONAL
+            mutableStateOf(TextFieldValue(saved, TextRange(saved.length)))
+        }
         var notice by rememberSaveable { mutableStateOf("") }
+        val focus = remember { FocusRequester() }
+        fun insertTemplate(template: String) {
+            val start = draft.selection.min
+            val end = draft.selection.max
+            val prefix = if (start > 0 && draft.text[start-1] != '\n') "\n" else ""
+            val suffix = if (end < draft.text.length && draft.text[end] != '\n') "\n" else ""
+            val inserted = prefix + template + suffix
+            if (draft.text.length - (end-start) + inserted.length > PersonalDictationCommands.MAX_LENGTH) {
+                notice = "Не более 280 символов."; return
+            }
+            val from = start + prefix.length + template.indexOf('«') + 1
+            val to = start + prefix.length + template.indexOf('»')
+            draft = TextFieldValue(draft.text.replaceRange(start,end,inserted),TextRange(from,to))
+            focus.requestFocus(); notice = ""
+        }
         SettingsSection(title = "Команды для стиля «Свои правила»") {
-            SettingsInfoRow(title = "Работает без модели и без Тени Евы",
-                summary = "Применяется вручную через «Свои правила» после диктовки. До шести команд: замени «пос центр» на «POSCenter» или убери «ну». Разделяй команды переводом строки, точкой или точкой с запятой.")
+            EditorHelpEntry(2)
+            SettingsInfoRow(title = "Работает без Qwen, локально",
+                summary = "Применяется только при выборе «Свои правила» после диктовки. Строки с # — неактивные примеры: уберите # и пробел, затем сохраните. Команды разделяются новой строкой, точкой или точкой с запятой.")
+            EditorToolbar {
+                EditorChip("Замени…") { insertTemplate("замени «слово» на «текст»") }
+                EditorChip("Убери…") { insertTemplate("убери «слово»") }
+            }
             OutlinedTextField(value = draft, onValueChange = { value ->
-                if (value.length <= PersonalDictationCommands.MAX_LENGTH) { draft = value; notice = "" }
-                else notice = "Не больше 280 символов."
-            }, modifier = Modifier.fillMaxWidth().padding(12.dp), minLines = 3, maxLines = 6,
+                if (value.text.length <= PersonalDictationCommands.MAX_LENGTH) { draft = value; notice = "" }
+                else notice = "Не более 280 символов."
+            }, modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus), minLines = 3, maxLines = 6,
                 label = { Text("Команды") })
+            if (draft.text.isBlank()) SettingsLinkRow(title="Вставить примеры",onClick={
+                draft=TextFieldValue(EditorExamples.PERSONAL,TextRange(EditorExamples.PERSONAL.length));notice=""
+            })
             if (notice.isNotEmpty()) SettingsInfoRow(title = "Свои правила", summary = notice)
             SettingsLinkRow(title = "Сохранить", onClick = {
                 try {
-                    LapkiDictationSettings.setPersonalRules(this, draft)
-                    draft = LapkiDictationSettings.personalRules(this)
-                    notice = if (draft.isBlank()) "Правила очищены." else "Сохранено."
+                    LapkiDictationSettings.setPersonalRules(this, draft.text)
+                    val saved = LapkiDictationSettings.personalRules(this)
+                    draft = TextFieldValue(saved,TextRange(saved.length))
+                    notice = if (saved.isBlank()) "Правила очищены." else "Сохранено."
                 } catch (_: IllegalArgumentException) {
-                    notice = "Проверь формат команд. Прежние правила остались без изменений."
+                    notice = "Проверьте формат команд. Прежние правила остались без изменений."
                 }
             })
         }
     }
 
     @Composable private fun DictationDictionaryMenu() {
-        var baseline by remember { mutableStateOf(LapkiDictationSettings.rules(this)) }
-        var draft by remember { mutableStateOf(baseline) }
-        var message by remember { mutableStateOf("") }
+        var baseline by rememberSaveable { mutableStateOf(LapkiDictationSettings.rules(this)) }
+        var draft by rememberSaveable(stateSaver=TextFieldValue.Saver) {
+            val saved = if (!LapkiDictationSettings.hasRules(this)) EditorExamples.DICTIONARY
+                else runCatching { DictationDictionary.editorText(baseline) }.getOrDefault(baseline)
+            mutableStateOf(TextFieldValue(saved,TextRange(saved.length)))
+        }
+        var message by rememberSaveable { mutableStateOf("") }
+        val focus = remember { FocusRequester() }
         val clipboard = remember { getSystemService(ClipboardManager::class.java) }
-        SettingsSection(title = "Мои термины и замены") {
-            SettingsInfoRow(title = "Одна замена на строку",
-                summary = "Например: лапки евы, лапки → Лапки Евы. Для термина без замены: ККТ = ККТ. Подходит формат словаря Феечки.")
+        fun insert(value: String) {
+            val edit=EditorInsertion.insert(draft.text,draft.selection.min,draft.selection.max,value,DictationDictionary.MAX_BYTES) ?: return
+            draft=TextFieldValue(edit.text(),TextRange(edit.caret()))
+            focus.requestFocus();message=""
+        }
+        fun toggleCase() {
+            val text=draft.text
+            if(text.lineSequence().firstOrNull()?.trim()!=DictationDictionary.HEADER) {
+                message="Первая строка # lapki-dictation-v2 — служебный заголовок. Не удаляйте её и не убирайте #. Восстановите заголовок или вставьте текст через импорт.";return
+            }
+            val caret=draft.selection.end
+            val start=if(caret==0)0 else text.lastIndexOf('\n',caret-1)+1
+            val end=text.indexOf('\n',caret).let{if(it<0)text.length else it}
+            val row=text.substring(start,end).trimEnd()
+            if(row.trimStart().startsWith("#")||(" = " !in row && '=' !in row && " → " !in row)) {
+                message="Поставьте курсор на активную строку правила.";return
+            }
+            val marker=" [Aa]"
+            val next=if(row.endsWith(marker))row.removeSuffix(marker) else row+marker
+            if(text.length-(end-start)+next.length<=DictationDictionary.MAX_BYTES){
+                draft=TextFieldValue(text.replaceRange(start,end,next),TextRange(minOf(caret,start+next.length)))
+                focus.requestFocus();message=""
+            }
+        }
+        SettingsSection(title = "Свои слова и замены") {
+            EditorHelpEntry(1)
+            SettingsInfoRow(title = "Одно правило на строку",
+                summary = "Словарь применяется к итоговой диктовке автоматически, если включён. Алиасы через запятую; разделитель = или →. [Aa] в конце учитывает регистр строки. # у примеров делает их неактивными. Убирайте # и пробел только у нужных примеров, затем сохраните.")
+            SettingsInfoRow(title = "Служебный заголовок — не удалять!", summary = "# lapki-dictation-v2 должен оставаться первой строкой целиком, вместе с #. Он включает новый формат и регистр [Aa], сохраняя старые правила. Буквальный [Aa] пишите как \\[Aa]. Строка, абзац и табуляция вставляют \\n, \\n\\n и \\t. Можно сочетать их, если правая часть состоит только из них.")
+            EditorToolbar {
+                EditorChip("→ Замена") { insert(EditorInsertion.ARROW) }
+                EditorChip("= Замена") { insert(EditorInsertion.EQUALS) }
+                EditorChip("[Aa] Регистр", ::toggleCase)
+                EditorChip("↵ Строка") { insert(EditorInsertion.NEWLINE) }
+                EditorChip("¶ Абзац") { insert(EditorInsertion.PARAGRAPH) }
+                EditorChip("⇥ Табуляция") { insert(EditorInsertion.TAB) }
+            }
             OutlinedTextField(value = draft, onValueChange = { value ->
-                if (value.length <= DictationDictionary.MAX_BYTES) { draft = value; message = "" }
+                if (value.text.length <= DictationDictionary.MAX_BYTES) { draft = value; message = "" }
                 else message = "Словарь больше 64 КБ."
-            }, modifier = Modifier.fillMaxWidth().padding(12.dp), minLines = 5, maxLines = 10,
+            }, modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus), minLines = 5, maxLines = 10,
                 label = { Text("Правила словаря") }, isError = message.startsWith("Строка"))
+            if (draft.text.isBlank() || draft.text.trim()==DictationDictionary.HEADER) SettingsLinkRow(title="Вставить примеры",onClick={
+                draft=TextFieldValue(EditorExamples.DICTIONARY,TextRange(EditorExamples.DICTIONARY.length));message=""
+            })
             if (message.isNotEmpty()) SettingsInfoRow(title = "Словарь", summary = message)
-            SettingsLinkRow(title = "Скопировать текст", onClick = {
+            SettingsLinkRow(title = "Копировать текст", onClick = {
                 if (clipboard != null) {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Словарь диктовки", draft))
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Словарь диктовки", draft.text))
                     message = "Скопировано."
                 }
             })
@@ -527,18 +725,22 @@ class FairySettings : ComponentActivity() {
                 val value = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
                 if (value == null) message = "В буфере обмена нет обычного текста."
                 else if (value.length > DictationDictionary.MAX_BYTES) message = "Словарь больше 64 КБ."
-                else { draft = value; message = "Текст вставлен. Нажми «Сохранить», чтобы применить." }
+                else {
+                    val converted=runCatching{DictationDictionary.editorText(value)}.getOrDefault(value)
+                    draft=TextFieldValue(converted,TextRange(converted.length))
+                    message = "Текст вставлен. Нажмите «Сохранить», чтобы применить."
+                }
             })
             SettingsLinkRow(title = "Сохранить", onClick = {
                 try {
-                    val parsed = DictationDictionary.parse(draft)
+                    val parsed = DictationDictionary.parse(draft.text)
                     if (LapkiDictationSettings.saveRules(this, baseline, parsed)) {
                         baseline = parsed.text()
-                        draft = baseline
-                        message = "Сохранено. Правил: ${parsed.count()}."
-                    } else message = "Словарь изменился в другом окне. Скопируй черновик, открой словарь заново и добавь правки."
+                        draft = TextFieldValue(baseline,TextRange(baseline.length))
+                        message = "Сохранено. Правил: "+parsed.count()+"."
+                    } else message = "Словарь изменился в другом окне. Скопируйте черновик и откройте словарь заново."
                 } catch (e: IllegalArgumentException) {
-                    message = e.message ?: "Не удалось прочитать правила."
+                    message = e.message ?: "Не удалось сохранить правила."
                 }
             })
         }
