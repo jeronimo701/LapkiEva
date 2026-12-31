@@ -55,6 +55,7 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
     addDictionaryWord: () -> Unit = {},
     pasteQuickClip: (Long) -> Unit = {},
     dismissQuickClip: (Long) -> Unit = {},
+    toggleFloatingKeys: () -> Unit = {},
 ) : FrameLayout(context) {
     internal var quickPasteOffer: Long? = null
         set(value) {
@@ -75,7 +76,7 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
     internal val panelMenu = KeyboardPanelMenu(context, ::selectPanelMode, ::scheduleFloatingCollapse)
     internal val noticeWindow = ProductNotice(this)
     internal val commandBar = KeyboardCommandBar(context, tools, settings, ::togglePanelMode, ::showPanelModeMenu,
-        { showEditStyles(it, inTools = true) }, ::updateVoiceControls)
+        { showEditStyles(it, inTools = true) }, ::updateVoiceControls, toggleFloatingKeys, { floatingKeysActive })
     internal fun setTextEditProgress(label: String?) {
         // A visible IME child owns this lease independently from the recording/delete flags.
         keepScreenOn = label != null
@@ -83,6 +84,7 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
         commandBar.setProgressLabel(label)
     }
     internal var editMode = KeyboardContextualEdit.NONE
+    internal var dictatedEditContext = false
     internal var wrapOffer: SelectionWrapOffer? = null
     internal var localAction: KeyboardLocalAction? = null
     internal val aliasSuggestion = TextView(context).apply {
@@ -159,6 +161,7 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
             }
         }
     }
+    internal var floatingKeysActive = false
     internal val compactPanel = KeyboardCompactPanel(this)
     internal val floatingDock by lazy { FloatingKeyboardDock(this) }
     internal var floating = false
@@ -372,7 +375,10 @@ class KeyboardHeader(context: Context, internal val settings: () -> Unit, intern
             MotionEvent.ACTION_DOWN -> {
                 collapseSwipe = false
                 val inStrip = event.x >= 0 && event.x < width && event.y >= 0 && event.y < height
-                expandDown = if (inStrip && !overInlineAutofill(event.x, event.y) && canSwipeLayout &&
+                val onCommandPanel = commandBar.visibility == VISIBLE &&
+                    event.x >= commandBar.left && event.x < commandBar.right &&
+                    event.y >= commandBar.top && event.y < commandBar.bottom
+                expandDown = if (inStrip && !onCommandPanel && !overInlineAutofill(event.x, event.y) && canSwipeLayout &&
                     Appearance.prefs(context).keyboardPanelGesturesEnabled()) {
                     PointF(event.x, event.y)
                 } else null

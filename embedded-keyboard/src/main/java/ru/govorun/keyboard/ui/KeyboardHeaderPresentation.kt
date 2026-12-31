@@ -216,10 +216,12 @@ internal fun KeyboardHeader.updateMicrophoneDescription() {
 
 private fun KeyboardHeader.updatePanelStyling(ink: Int) {
     val mode = editMode
+    val needsModel = (mode == KeyboardContextualEdit.TYPED || mode == KeyboardContextualEdit.SELECTED) &&
+        !host.keyboardNeuralEditsAvailable
     compactEdit.render(enabled = !active && mode != KeyboardContextualEdit.NONE && mode != KeyboardContextualEdit.WORKING,
-        busy = mode == KeyboardContextualEdit.WORKING, history = mode,
+        busy = mode == KeyboardContextualEdit.WORKING, history = mode, muted = needsModel,
         readyIcon = keyboardTextEditIcon(tools.selfHostedEdits()),
-        labelOverride = context.getString(if (mode == KeyboardContextualEdit.SELECTED)
+        labelOverride = (if (needsModel) host.keyboardEditUnavailableHint else null) ?: context.getString(if (mode == KeyboardContextualEdit.SELECTED)
             R.string.keyboard_edit_selected_action else R.string.keyboard_improve))
     KeyboardIcons.tintHeaderButton(compactEditButton, ink)
 }

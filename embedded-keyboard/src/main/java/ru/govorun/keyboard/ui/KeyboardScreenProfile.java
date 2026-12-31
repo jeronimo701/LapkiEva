@@ -8,7 +8,9 @@ public enum KeyboardScreenProfile {
 
     public enum Preference {
         LAYOUT("layout"), HEIGHT("height"), WIDTH("width"),
-        BOTTOM_COMPRESSION("bottom_compression"), MANUAL_BOTTOM("manual_bottom_dp");
+        BOTTOM_COMPRESSION("bottom_compression"), MANUAL_BOTTOM("manual_bottom_dp"),
+        FLOATING("floating"), FLOAT_X("floating_x"), FLOAT_Y("floating_y"),
+        FLOAT_WIDTH("floating_width"), FLOAT_PITCH("floating_pitch");
         private final String key;
         Preference(String key) { this.key = key; }
     }

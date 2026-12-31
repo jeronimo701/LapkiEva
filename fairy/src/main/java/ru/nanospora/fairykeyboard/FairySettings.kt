@@ -58,6 +58,7 @@ class FairySettings : ComponentActivity() {
     private var keyboardEnabled by mutableStateOf(false)
     private var keyboardSelected by mutableStateOf(false)
     private var micAllowed by mutableStateOf(false)
+    private var notificationsAllowed by mutableStateOf(false)
     private var bagModels by mutableStateOf<List<SharedGiga.Speech>>(emptyList())
     private var directTextStatus by mutableStateOf("")
     private var bagAvailability by mutableStateOf<Boolean?>(null)
@@ -66,12 +67,19 @@ class FairySettings : ComponentActivity() {
     private var scanGeneration = 0
     private var modelStatus by mutableStateOf("")
     private val modelLink by lazy { FairyModelLink(this) }
+    private val wizard by lazy { LapkiSetupProgress(this) }
+    private var bagResolving by mutableStateOf(false)
+
 
     private fun refreshSystemState() {
         keyboardEnabled = inputManager?.enabledInputMethodList.orEmpty().any { it.id == keyboardId }
         keyboardSelected = keyboardEnabled &&
             Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) == keyboardId
         micAllowed = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        LapkiMicPermissionActivity.clearIfGranted(this)
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        notificationsAllowed = nm?.areNotificationsEnabled() == true &&
+            nm.getNotificationChannel("lapki_speech_downloads")?.importance != android.app.NotificationManager.IMPORTANCE_NONE
     }
 
     private fun openKeyboardSettings() {
@@ -127,15 +135,21 @@ class FairySettings : ComponentActivity() {
     }
 
     private fun downloadBag() {
-        val download = Uri.parse("https://github.com/jeronimo701/EvaBag/releases/download/v0.1.0/EvaBag-0.1.0.apk")
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, download).addCategory(Intent.CATEGORY_BROWSABLE))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "Нет приложения для открытия ссылки", Toast.LENGTH_LONG).show()
-        } catch (_: SecurityException) {
-            Toast.makeText(this, "Не удалось открыть ссылку на Мешочек", Toast.LENGTH_LONG).show()
-        }
+        ComponentInstallActivity.open(this,ComponentReleasePolicy.Component.BAG)
     }
+
+
+    private fun requestWizardNotifications() {
+        if(android.os.Build.VERSION.SDK_INT<33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) {
+            runCatching{startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))}
+            return
+        }
+        val p=getSharedPreferences("lapki_speech_download_ui",0)
+        if(p.getBoolean("asked",false) && !shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)) {
+            runCatching{startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName))}
+        } else requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),43)
+    }
+
 
     private fun refreshModels() {
         modelLink.cancel()
@@ -162,7 +176,14 @@ class FairySettings : ComponentActivity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code == 42) refreshSystemState()
+        if(code==43 && permissions.contains(android.Manifest.permission.POST_NOTIFICATIONS) && results.isNotEmpty()) {
+            getSharedPreferences("lapki_speech_download_ui",0).edit().putBoolean("asked",true).apply()
+            refreshSystemState()
+        }
+        if (code == 42) {
+            LapkiMicPermissionActivity.observeResult(this, permissions, results)
+            refreshSystemState()
+        }
     }
 
     override fun onCreate(state: Bundle?) {
@@ -171,8 +192,24 @@ class FairySettings : ComponentActivity() {
     }
 
     @Composable private fun MenuContent() {
-        val entry = intent.getStringExtra(EXTRA_SECTION).takeIf { it == Menu.Typing.name || it == Menu.Gestures.name }
+        val entry = intent.getStringExtra(EXTRA_SECTION).takeIf { it == Menu.Typing.name || it == Menu.Gestures.name || it == Menu.Voice.name }
         var page by rememberSaveable { mutableStateOf(entry ?: Menu.Home.name) }
+        var wizardOpen by rememberSaveable { mutableStateOf(wizard.shouldOpen(entry!=null)) }
+        var wizardStep by rememberSaveable { mutableIntStateOf(wizard.step()) }
+        fun showWizard() { wizardStep=wizard.step();wizard.open();wizardOpen=true }
+        fun closeWizard(done:Boolean) { wizard.close(done);wizardOpen=false }
+        fun moveWizard(step:Int) { wizardStep=LapkiSetupPolicy.normalize(step);wizard.move(wizardStep) }
+        fun wizardBack() { if(wizardStep==0)closeWizard(false) else moveWizard(LapkiSetupPolicy.back(wizardStep)) }
+        fun wizardNext() { if(wizardStep==LapkiSetupPolicy.LAST)closeWizard(true) else moveWizard(LapkiSetupPolicy.next(wizardStep)) }
+        if(wizardOpen) {
+            LaunchedEffect(Unit){wizard.open()}
+            BackHandler { wizardBack() }
+            LapkiSetupWizard(this, wizardStep, keyboardEnabled, keyboardSelected, micAllowed,
+                notificationsAllowed, bagAvailability, directTextStatus, bagResolving, ::openKeyboardSettings,
+                {inputManager?.showInputMethodPicker()}, {LapkiMicPermissionActivity.open(this)}, ::requestWizardNotifications,
+                ::downloadBag, ::wizardBack, ::wizardNext, ::wizardNext, {closeWizard(false)})
+            return
+        }
         var query by rememberSaveable { mutableStateOf("") }
         var anchor by rememberSaveable { mutableStateOf("") }
         var fromSearch by rememberSaveable { mutableStateOf(false) }
@@ -211,7 +248,7 @@ class FairySettings : ComponentActivity() {
                         when (menu) {
                             Menu.Home -> {
                                 SearchSettings(query, { query = it }, ::selectHit)
-                                if (query.isBlank()) HomeMenu { open(it) }
+                                if (query.isBlank()) HomeMenu({ open(it) }, ::showWizard)
                             }
                             Menu.Typing -> TypingMenu(anchor)
                             Menu.Gestures -> GestureMenu()
@@ -247,7 +284,7 @@ class FairySettings : ComponentActivity() {
         SettingsSearchAnchor(anchor == id) { SettingsSection(title = title, content = content) }
     }
 
-    @Composable private fun HomeMenu(open: (Menu) -> Unit) {
+    @Composable private fun HomeMenu(open: (Menu) -> Unit, showWizard: () -> Unit) {
         val status = getString(when {
             keyboardSelected -> R.string.fairy_ime_selected
             keyboardEnabled -> R.string.fairy_ime_enabled
@@ -260,9 +297,9 @@ class FairySettings : ComponentActivity() {
                 !keyboardSelected -> "Осталось выбрать Лапки в списке клавиатур Android."
                 else -> "Можно открыть любое поле ввода и печатать."
             })
-            SettingsLinkRow(title = if (keyboardEnabled) "Клавиатуры Android" else "1. Включить Лапки Евы в Android",
+            SettingsOperationButton(title = if (keyboardEnabled) "Клавиатуры Android" else "1. Включить Лапки Евы в Android",
                 onClick = ::openKeyboardSettings)
-            SettingsLinkRow(title = if (keyboardSelected) "Сменить клавиатуру" else "Выбрать Лапки Евы",
+            SettingsOperationButton(title = if (keyboardSelected) "Сменить клавиатуру" else "Выбрать Лапки Евы",
                 enabled = keyboardEnabled, onClick = { inputManager?.showInputMethodPicker() })
             if (keyboardSelected) {
                 OutlinedTextField(value = trial, onValueChange = { trial = it.take(256) },
@@ -270,6 +307,9 @@ class FairySettings : ComponentActivity() {
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
             }
+        }
+        SettingsSection(title="Первичная настройка") {
+            SettingsLinkRow(title="Мастер настройки",summary="Шесть шагов: разрешения, модели, переводчик и внешний вид. Можно вернуться к любому шагу.",onClick=showWizard)
         }
         SettingsDestinationList(SetupActivity.rootSections.map { section ->
             SettingsDestination(section.title, section.icon, section.summary) {
@@ -345,7 +385,7 @@ class FairySettings : ComponentActivity() {
             OutlinedTextField(value = shortcuts, onValueChange = { if (it.text.length <= 16000) shortcuts = it },
                 label = { Text("Мои автозамены") }, minLines = 3,
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp).focusRequester(shortcutFocus))
-            if (shortcuts.text.isBlank()) SettingsLinkRow(title="Вставить примеры",onClick={ shortcuts=TextFieldValue(EditorExamples.TYPING,TextRange(EditorExamples.TYPING.length)) })
+            if (shortcuts.text.isBlank()) SettingsOperationButton(title="Вставить примеры",outlined=true,onClick={ shortcuts=TextFieldValue(EditorExamples.TYPING,TextRange(EditorExamples.TYPING.length)) })
         }
     }
 
@@ -417,9 +457,12 @@ class FairySettings : ComponentActivity() {
         SettingsSearchAnchor(anchor == "bag") {
             LapkiSpeechModelsSettings(this@FairySettings, bagAvailability, directTextStatus, ::downloadBag)
         }
+        SettingsSearchAnchor(anchor == "translation") {
+            LapkiTranslationSettings(this@FairySettings)
+        }
         SettingsSection(title = "Тень Евы · запасной путь") {
             SettingsInfoRow(title = "Состояние моделей", summary = modelStatus)
-            SettingsLinkRow(title = "Открыть модели в Тени Евы", onClick = {
+            SettingsOperationButton(title = "Открыть модели в Тени Евы", onClick = {
                 if (!FairyModelLink.openModelSettings(this))
                     Toast.makeText(this, "Нужна совместимая Тень Евы", Toast.LENGTH_LONG).show()
             })
@@ -427,8 +470,18 @@ class FairySettings : ComponentActivity() {
         DictationRuleSettings(anchor, openDictionary, openPersonalRules)
         indexedSection("Разрешения", anchor, "mic") {
             SettingsInfoRow(title = "Микрофон", summary = if (micAllowed) "Разрешён" else "Нужен только для диктовки")
-            if (!micAllowed) SettingsLinkRow(title = "Разрешить микрофон для диктовки",
-                onClick = { requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42) })
+            SettingsInfoRow(title = "Уведомления", summary = if (notificationsAllowed) "Разрешены" else "Необязательно: прогресс загрузки моделей в шторке")
+            if (!micAllowed || !notificationsAllowed) SettingsOperationButton(title = "Разрешить недостающие", summary = "Android покажет системные запросы разрешений.", onClick = {
+                val missing = mutableListOf<String>()
+                if (!micAllowed) missing += android.Manifest.permission.RECORD_AUDIO
+                if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    missing += android.Manifest.permission.POST_NOTIFICATIONS
+                if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 42)
+                else runCatching { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
+            })
+            SettingsOperationButton(title = "Системные разрешения приложения", summary = "Открыть настройки Android; можно изменить разрешения вручную.", onClick = {
+                runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+            })
         }
         Text("Powered by FUTO Swipe technology", style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 12.dp))
@@ -447,9 +500,12 @@ class FairySettings : ComponentActivity() {
         var chooseMicrophone by remember { mutableStateOf(false) }
         var dictionary by remember { mutableStateOf(LapkiDictationSettings.dictionaryEnabled(this)) }
         val prefs = Appearance.prefs(this)
+        var improve by remember { mutableStateOf(prefs.getBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.IMPROVE, true)) }
         var translate by remember { mutableStateOf(prefs.getBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.TRANSLATE, true)) }
         var save by remember { mutableStateOf(prefs.getBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.NOTE, true)) }
         indexedSection("Кнопки после диктовки", anchor, "dictation-actions") {
+            SettingsSwitchRow(title = "Улучшить текст", summary = "Показывать A со звёздочкой после диктовки. Обычный набор, выделение и отмена правки не меняются.",
+                checked = improve, onCheckedChange = { improve = it; prefs.edit().putBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.IMPROVE, it).apply() })
             SettingsSwitchRow(title = "Перевести", summary = "Показывать кнопку выбора направления перевода рядом со стилями.",
                 checked = translate, onCheckedChange = { translate = it; prefs.edit().putBoolean(ru.govorun.keyboard.ui.KeyboardDictationActions.TRANSLATE, it).apply() })
             SettingsSwitchRow(title = "Запомнить текст", summary = "Показывать кнопку отправки текста в Память Евы. Аудио сохраняется только по отдельному нажатию во время записи.",
@@ -512,7 +568,7 @@ class FairySettings : ComponentActivity() {
                     onValueChange = { if (it.length <= DictationProfanity.MAX_REPLACEMENT && it.none { ch -> ch.isISOControl() }) replacement = it },
                     label = { Text("Текст замены") }, modifier = Modifier.fillMaxWidth().padding(12.dp),
                     singleLine = true, supportingText = { Text("До 128 символов. Сохраните непустой текст.") })
-                SettingsLinkRow(title = "Сохранить текст замены", onClick = {
+                SettingsOperationButton(title = "Сохранить текст замены", onClick = {
                     if (replacement.isNotBlank()) {
                         LapkiDictationSettings.setMaskText(this, replacement)
                         replacement = LapkiDictationSettings.maskText(this)
@@ -642,11 +698,11 @@ class FairySettings : ComponentActivity() {
                 else notice = "Не более 280 символов."
             }, modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus), minLines = 3, maxLines = 6,
                 label = { Text("Команды") })
-            if (draft.text.isBlank()) SettingsLinkRow(title="Вставить примеры",onClick={
+            if (draft.text.isBlank()) SettingsOperationButton(title="Вставить примеры",outlined=true,onClick={
                 draft=TextFieldValue(EditorExamples.PERSONAL,TextRange(EditorExamples.PERSONAL.length));notice=""
             })
             if (notice.isNotEmpty()) SettingsInfoRow(title = "Свои правила", summary = notice)
-            SettingsLinkRow(title = "Сохранить", onClick = {
+            SettingsOperationButton(title = "Сохранить", onClick = {
                 try {
                     LapkiDictationSettings.setPersonalRules(this, draft.text)
                     val saved = LapkiDictationSettings.personalRules(this)
@@ -711,17 +767,17 @@ class FairySettings : ComponentActivity() {
                 else message = "Словарь больше 64 КБ."
             }, modifier = Modifier.fillMaxWidth().padding(12.dp).focusRequester(focus), minLines = 5, maxLines = 10,
                 label = { Text("Правила словаря") }, isError = message.startsWith("Строка"))
-            if (draft.text.isBlank() || draft.text.trim()==DictationDictionary.HEADER) SettingsLinkRow(title="Вставить примеры",onClick={
+            if (draft.text.isBlank() || draft.text.trim()==DictationDictionary.HEADER) SettingsOperationButton(title="Вставить примеры",outlined=true,onClick={
                 draft=TextFieldValue(EditorExamples.DICTIONARY,TextRange(EditorExamples.DICTIONARY.length));message=""
             })
             if (message.isNotEmpty()) SettingsInfoRow(title = "Словарь", summary = message)
-            SettingsLinkRow(title = "Копировать текст", onClick = {
+            SettingsOperationButton(title = "Копировать текст",outlined=true, onClick = {
                 if (clipboard != null) {
                     clipboard.setPrimaryClip(ClipData.newPlainText("Словарь диктовки", draft.text))
                     message = "Скопировано."
                 }
             })
-            SettingsLinkRow(title = "Вставить текст", onClick = {
+            SettingsOperationButton(title = "Вставить текст",outlined=true, onClick = {
                 val value = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
                 if (value == null) message = "В буфере обмена нет обычного текста."
                 else if (value.length > DictationDictionary.MAX_BYTES) message = "Словарь больше 64 КБ."
@@ -731,7 +787,7 @@ class FairySettings : ComponentActivity() {
                     message = "Текст вставлен. Нажмите «Сохранить», чтобы применить."
                 }
             })
-            SettingsLinkRow(title = "Сохранить", onClick = {
+            SettingsOperationButton(title = "Сохранить", onClick = {
                 try {
                     val parsed = DictationDictionary.parse(draft.text)
                     if (LapkiDictationSettings.saveRules(this, baseline, parsed)) {
@@ -780,7 +836,7 @@ class FairySettings : ComponentActivity() {
         OutlinedTextField(value = symbols, onValueChange = { symbols = it.take(120) },
             label = { Text("Символы") }, placeholder = { Text("! ? : ; …") }, singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp))
-        SettingsLinkRow(title = "Сохранить символы", onClick = {
+        SettingsOperationButton(title = "Сохранить символы", onClick = {
             prefs.edit().putString("fairy_period_symbols", symbols).apply()
             Toast.makeText(context, "Символы сохранены", Toast.LENGTH_SHORT).show()
         })

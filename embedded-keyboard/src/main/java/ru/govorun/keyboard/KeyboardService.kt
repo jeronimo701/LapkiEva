@@ -23,6 +23,18 @@ import ru.govorun.keyboard.ui.*
 class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     companion object { @Volatile var instance: KeyboardService? = null; private set }
     internal val main = Handler(Looper.getMainLooper())
+    private val refreshTextEditModels = object : Runnable {
+        override fun run() {
+            if (!visible) return
+            if (canImproveText()) {
+                val currentEpoch = epoch
+                textEditHost.refreshKeyboardEditAvailability {
+                    if (visible && epoch == currentEpoch && headerInitialized && surfaceInitialized) refreshBar()
+                }
+            }
+            if (visible) main.postDelayed(this, 30000L)
+        }
+    }
     internal val decodeWorker = KeyboardWorkers.single("KeyboardGestures")
     internal val swipeSession = KeyboardSwipeSession(this)
     @Volatile private var swipePreparationLanguage: String? = null
@@ -195,7 +207,10 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
     override fun onEvaluateFullscreenMode() = false
     override fun onComputeInsets(outInsets: android.inputmethodservice.InputMethodService.Insets) {
         super.onComputeInsets(outInsets)
-        if (::root.isInitialized && isInputViewShown) keyboardWindowInsets(root, outInsets, ::surface.isInitialized && surface.compact)
+        if (::root.isInitialized && isInputViewShown) {
+            if (floatingKeys?.active == true) floatingKeys?.setInsets(outInsets)
+            else keyboardWindowInsets(root, outInsets, ::surface.isInitialized && surface.compact)
+        }
     }
 
     internal fun keepScreenOn(recording: Boolean) {
@@ -253,9 +268,11 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
         if(!voice.active) status="Готово"
         refreshCase(); resize()
         scheduleTypedRefresh()
+        main.removeCallbacks(refreshTextEditModels)
+        main.post(refreshTextEditModels)
     }
-    override fun onFinishInputView(finishingInput: Boolean) { typedSuggestions.setNeuralVisible(false); lowerTools?.collapse(); if (finishingInput) finishTypedWord(); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onFinishInputView(finishingInput) }
-    override fun onWindowHidden() { typedSuggestions.setNeuralVisible(false); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onWindowHidden() }
+    override fun onFinishInputView(finishingInput: Boolean) { main.removeCallbacks(refreshTextEditModels); typedSuggestions.setNeuralVisible(false); lowerTools?.collapse(); if (finishingInput) finishTypedWord(); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onFinishInputView(finishingInput) }
+    override fun onWindowHidden() { main.removeCallbacks(refreshTextEditModels); typedSuggestions.setNeuralVisible(false); visible = false; swipePreparationLanguage = null; resetShift(); voice.setVisible(false); invalidateEditor(); voice.stop(); super.onWindowHidden() }
 
     internal fun scheduleSwipePreparation() {
         if (decodeWorker.isShutdown) return
@@ -273,7 +290,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             }
         }
     }
-    override fun onFinishInput() { typedSuggestions.setNeuralVisible(false); finishTypedWord(); invalidateEditor(); voice.stop(); super.onFinishInput(); editorIdentity = null }
+    override fun onFinishInput() { main.removeCallbacks(refreshTextEditModels); typedSuggestions.setNeuralVisible(false); finishTypedWord(); invalidateEditor(); voice.stop(); super.onFinishInput(); editorIdentity = null }
     internal val backspace = BackspaceEditing()
 
     private data class EditorIdentity(val app: String?, val field: Int, val type: Int, val options: Int)
@@ -520,6 +537,7 @@ class KeyboardService : InputMethodService(), KeyboardVoiceEditor {
             unregisterReceiver(screenReceiver)
             Appearance.prefs(this).unregisterOnSharedPreferenceChangeListener(preferenceListener)
             main.removeCallbacks(reloadAppearance)
+            main.removeCallbacks(refreshTextEditModels)
             main.removeCallbacks(refreshTyped)
             main.removeCallbacks(flushPersonalContinuations)
             if (systemDictionaryState.isInitialized()) systemDictionary.close()

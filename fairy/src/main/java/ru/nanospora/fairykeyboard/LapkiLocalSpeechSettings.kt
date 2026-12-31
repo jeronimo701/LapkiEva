@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.product.ui.SettingsCells
 import com.product.ui.SettingsInfoRow
 import com.product.ui.SettingsLinkRow
+import com.product.ui.SettingsOperationButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -122,7 +123,7 @@ internal fun LapkiLocalSpeechSettings(context: Context, commonReady: Boolean, on
                 },
             )
             !ready && download < 0 && !importing && row-- == 0 ->
-                SettingsLinkRow(title = "Скачать модель сюда", onClick = {
+                SettingsOperationButton(title = "Скачать модель сюда", onClick = {
                     scope.launch {
                         message = ""
                         try { download = withContext(Dispatchers.IO) { LapkiSpeechDownload.start(app) } }
@@ -130,13 +131,13 @@ internal fun LapkiLocalSpeechSettings(context: Context, commonReady: Boolean, on
                     }
                 })
             !ready && download < 0 && !importing && row-- == 0 ->
-                SettingsLinkRow(title = "Установить из файла", onClick = {
+                SettingsOperationButton(title = "Установить из файла", onClick = {
                     message = ""
                     runCatching { selectFile.launch(arrayOf("*/*")) }
                         .onFailure { message = "Нет приложения для выбора файла." }
                 })
             download >= 0 && !importing && row-- == 0 ->
-                SettingsLinkRow(title = "Отменить загрузку", onClick = {
+                SettingsOperationButton(title = "Отменить загрузку",outlined=true, onClick = {
                     scope.launch {
                         withContext(Dispatchers.IO) { LapkiSpeechDownload.clear(app, download) }
                         download = -1

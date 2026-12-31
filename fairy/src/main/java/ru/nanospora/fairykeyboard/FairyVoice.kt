@@ -103,11 +103,18 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     @SuppressLint("MissingPermission")
     override fun start(editor: Long, fixture: ByteArray?, trigger: DictationTrigger) {
         if (!visible || active || (service.currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return
+        if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            if (trigger == DictationTrigger.TAP && fixture == null) {
+                if (!LapkiMicPermissionActivity.open(service))
+                    this.editor.showDictationNotice("Микрофон: Лапки Евы → Модели и диктовка → Разрешения")
+            } else {
+                this.editor.showDictationNotice("Нажми значок микрофона, чтобы дать разрешение")
+            }
+            return
+        }
+        LapkiMicPermissionActivity.clearIfGranted(service)
         if (!LapkiRnntStore.localAny(service) && !SharedGiga.hasLocalSpeech(service) && !SharedGiga.providerInstalled(service) && !FairyModelLink.available(service)) {
             this.editor.showDictationNotice("Скачай модель речи в «Лапки → Модели и диктовка»"); return
-        }
-        if (service.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            this.editor.showDictationNotice("Разреши микрофон в настройках Лапок Евы"); return
         }
         val size = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (size <= 0) { this.editor.showDictationNotice("Микрофон недоступен"); return }
@@ -362,6 +369,13 @@ internal class FairyVoice(private val service: InputMethodService, private val e
     override fun checkImprovement(style: String?, reply: (String?) -> Unit): (() -> Unit)? {
         if (!visible || active) { reply("Смена стиля сейчас недоступна"); return null }
         if (style == "CUSTOM") { reply(null); return null }
+        if (LapkiTranslation.external(service, style)) {
+            val epoch = generation
+            return LapkiTranslation.check(service) { ready ->
+                if (visible && !active && generation == epoch)
+                    reply(if (ready) null else LapkiTranslation.unavailableHint(service))
+            }
+        }
         val customPrompt = style?.let { QwenCustomStyles.promptOverride(service, it) }
         val directRequired = customPrompt != null
         val customUnavailable = "Для своего промпта нужна модель Qwen 2B из Мешочка."
@@ -446,6 +460,17 @@ internal class FairyVoice(private val service: InputMethodService, private val e
                 } else result
                 eligible() && completed(checked)
             } finally { clearProgress() }
+        }
+        if (LapkiTranslation.external(service, option)) {
+            // Selected external translator route never reaches direct Qwen or signed Shadow.
+            var done = false
+            val stop = LapkiTranslation.translate(service, text, option, ::progress) { result ->
+                done = true
+                guarded(result)
+            }
+            val cancel = { stop(); clearProgress() }
+            if (!done) cancelDirectText = cancel
+            return cancel
         }
         if (LlmEditChunks.requiresBatch(text))
             return improveChunks(text, option, customPrompt, ::eligible, ::progress, ::clearProgress, guarded)

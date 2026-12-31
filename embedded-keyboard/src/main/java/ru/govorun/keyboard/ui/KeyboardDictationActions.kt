@@ -11,10 +11,11 @@ import ru.govorun.keyboard.*
 import ru.govorun.keyboard.editor.canUseTextTools
 
 object KeyboardDictationActions {
+    const val IMPROVE = "fairy_dictation_quick_improve"
     const val TRANSLATE = "fairy_dictation_quick_translate"
     const val NOTE = "fairy_dictation_quick_note"
 
-    internal fun owns(key: String?) = key == TRANSLATE || key == NOTE
+    internal fun owns(key: String?) = key == IMPROVE || key == TRANSLATE || key == NOTE
 }
 
 internal fun KeyboardService.recentDictationText(): String? =

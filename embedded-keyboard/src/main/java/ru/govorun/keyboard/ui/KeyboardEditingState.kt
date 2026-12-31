@@ -20,7 +20,7 @@ private fun KeyboardService.contextualEdit(): KeyboardContextualEdit {
         KeyboardEditState.REDO -> return KeyboardContextualEdit.REDO
         else -> Unit
     }
-    if (!defaultEditAvailable()) return KeyboardContextualEdit.NONE
+    if (!canImproveText()) return KeyboardContextualEdit.NONE
     return when {
         editing.selection != null -> if (textImprovement.value.eligibleSelection(keyboardEditMinimumForRoute()))
             KeyboardContextualEdit.SELECTED else KeyboardContextualEdit.NONE
@@ -43,7 +43,7 @@ internal fun KeyboardService.startManualEdit() {
 }
 
 internal fun KeyboardService.noteManualEdit(value: String, connection: InputConnection) {
-    val changed = editing.noteKey(value, defaultEditAvailable()) {
+    val changed = editing.noteKey(value, canImproveText()) {
         backspace.ownedCaret(connection) ?: readTypingCaret(connection)
     }
     if (changed) refreshBar()
@@ -53,7 +53,7 @@ internal fun readTypingCaret(connection: InputConnection): Int? =
     editorSelection(connection)?.let { (start, end) -> end.takeIf { start == end } }
 
 internal fun KeyboardService.continueTypingEdit(delta: Int, caret: Int?) {
-    if (!editing.hasManualInput || !defaultEditAvailable()) return
+    if (!editing.hasManualInput || !canImproveText()) return
     if (editing.recordTypedEdit(delta, caret)) refreshBar()
     pendingTypedSuggestions = false
     reviseWord = false
@@ -79,7 +79,7 @@ internal fun KeyboardService.observeSelectionForTextEdit(start: Int, end: Int): 
 }
 
 internal fun KeyboardService.wantsTypingEditSnapshot(): Boolean = !gestures.movingCursor && gestures.activeDeleteRepeat == null &&
-    editing.selection == null && defaultEditAvailable()
+    editing.selection == null && canImproveText()
 
 internal fun KeyboardService.observeTypedParagraph(around: SurroundingText?) {
     val caret = around?.let {
@@ -105,6 +105,7 @@ internal fun KeyboardService.refreshBar() {
         else -> android.view.View.VISIBLE
     }
     val p = Appearance.palette(this)
+    floatingKeys?.sync(p)
     lowerTools?.refresh(p)
     val redrawKeys = renderedPalette != p
     renderedPalette = p
@@ -113,6 +114,7 @@ internal fun KeyboardService.refreshBar() {
     syncClipboard(p)
     header.setLocalAction(editorAction)
     header.editMode = contextualEdit()
+    header.dictatedEditContext = header.editMode == KeyboardContextualEdit.TYPED && dictatedEditCaret() != null
     header.wrapOffer = if (toolOpen) null else selectionWrapOffer()
     header.inlineAutofill.show(inlineAutofillSuggestions)
     val recovery = (RecoveryText.text.isNotEmpty() || canRestoreDictation()) && !password
@@ -135,7 +137,7 @@ internal fun KeyboardService.refreshBar() {
         dictionaryWord = dictionaryWord?.text, showAddWord = dictionaryWord?.showDirectly == true)
     voice.updateVolumeAvailability(header.canStartVolumeHold())
     window.window?.let { w ->
-        configureKeyboardWindow(w, p.background, header.floating)
+        configureKeyboardWindow(w, p.background, header.floating || floatingKeys?.active == true)
     }
     val action = compactEditorAction(currentInputEditorInfo, voice.active)
     val actionChanged = surface.enterAction != action

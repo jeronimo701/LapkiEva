@@ -24,6 +24,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.ListItemDefaults
@@ -287,9 +289,39 @@ fun SettingsLinkRow(
         icon, indicatorColor,
     ) {
         SettingLabels(title, summary, value, Modifier.weight(1f))
-        if (LocalSettingsGroupGapColor.current == null) {
-            Icon(PhosphorIcons.Regular.CaretRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(PhosphorIcons.Regular.CaretRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Explicit one-shot operation, not a navigation row. Button and status have different semantics. */
+@Composable
+fun SettingsOperationButton(
+    icon: ImageVector? = null, title: String, summary: String? = null, value: String? = null,
+    enabled: Boolean = true, outlined: Boolean = false, disabledReason: String? = null, onClick: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = ProductTokens.Settings.RowInset, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!summary.isNullOrBlank()) Text(summary, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val modifier=Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        val content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+            if(icon != null) {
+                Icon(icon,null,Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+            }
+            Text(if(value.isNullOrBlank())title else "$title · $value", textAlign=TextAlign.Center)
         }
+        if(outlined) OutlinedButton(onClick=onClick,enabled=enabled,modifier=modifier,content=content)
+        else FilledTonalButton(onClick=onClick,enabled=enabled,modifier=modifier,content=content)
+        if(!enabled) Text(disabledReason ?: "Сейчас недоступно", style=MaterialTheme.typography.bodySmall,
+            color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun SettingsStatusChip(label: String, ready: Boolean = false) {
+    Surface(shape=RoundedCornerShape(50),color=if(ready)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor=if(ready)MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant) {
+        Text(label,Modifier.padding(horizontal=10.dp,vertical=5.dp),style=MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -355,13 +387,14 @@ fun SettingsRadioRow(
     supportingLabel: String? = null,
     supportingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     action: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
-            SettingsRow(Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick), icon) {
-                if (icon == null) RadioButton(selected = selected, onClick = null)
+            SettingsRow(Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick), icon) {
+                if (icon == null) RadioButton(selected = selected, onClick = null, enabled=enabled)
                 SettingLabels(title, summary, value = supportingLabel, modifier = Modifier.weight(1f), supportingColor = supportingColor)
-                if (icon != null) RadioButton(selected = selected, onClick = null)
+                if (icon != null) RadioButton(selected = selected, onClick = null, enabled=enabled)
             }
         }
         action?.invoke()

@@ -1,22 +1,39 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="ru.nanospora.evashadow2.permission.KEYBOARD_MODELS" />
     <uses-permission android:name="ru.nanospora.evabag.permission.READ_MODELS" />
     <uses-permission android:name="ru.nanospora.evashadow.notebook.permission.QUICK_NOTE" />
+    <uses-permission android:name="ru.nanospora.evatranslator.permission.TRANSLATE" />
+    <uses-permission android:name="ru.nanospora.evabag.permission.TRANSLATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <queries>
+        <package android:name="ru.nanospora.evatranslator" />
+        <package android:name="ru.nanospora.evabag" />
+        <provider android:authorities="ru.nanospora.evabag.provider" />
+        <provider android:authorities="ru.nanospora.evatranslator.provider" />
         <provider android:authorities="ru.nanospora.evashadow.notebook.quick-note" />
         <provider android:authorities="ru.nanospora.evabag.models" />
-        <package android:name="ru.nanospora.evabag" />
         <package android:name="ru.nanospora.evashadow2" />
         <intent><action android:name="android.view.InputMethod" /></intent>
     </queries>
     <application android:name=".FairyApp" android:label="@string/fairy_name"
         android:icon="@mipmap/eva_lapki_l3_launcher" android:roundIcon="@mipmap/eva_lapki_l3_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/Theme.Lapki.Settings">
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.verified-component-apk" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/component_apk_paths" />
+        </provider>
+        <activity android:name=".ComponentInstallActivity" android:process=":ime" android:exported="false" android:theme="@style/Theme.Lapki.Settings" />
         <service android:name="ru.govorun.keyboard.KeyboardService" android:foregroundServiceType="microphone" />
+        <service android:name=".LapkiSpeechDownloadService" android:process=":ime" android:exported="false"
+            android:stopWithTask="false" android:foregroundServiceType="dataSync" />
+        <activity android:name=".LapkiMicPermissionActivity" android:process=":ime" android:exported="false"
+            android:theme="@style/Theme.Lapki.MicPermission" android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.micpermission" android:windowSoftInputMode="stateAlwaysHidden" />
         <activity android:name=".FairySettings" android:process=":ime" android:exported="true" android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -25,3 +42,4 @@
         </activity>
     </application>
 </manifest>
+

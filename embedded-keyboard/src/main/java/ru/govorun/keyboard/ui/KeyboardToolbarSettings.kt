@@ -66,6 +66,7 @@ import com.product.ui.ProductChoiceSheet
 import com.product.ui.ProductTokens
 import com.product.ui.SettingsCells
 import com.product.ui.SettingsLinkRow
+import com.product.ui.SettingsOperationButton
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import ru.govorun.keyboard.*
@@ -185,7 +186,7 @@ internal fun KeyboardToolbarSettings(
     val rows = available.size + if (unassigned.isEmpty()) 0 else 1
     SettingsCells(rows, title = stringResource(R.string.keyboard_command_available)) { index ->
         if (index == available.size) {
-            SettingsLinkRow(PhosphorIcons.Regular.PlusCircle, stringResource(R.string.keyboard_shortcut_add),
+            SettingsOperationButton(PhosphorIcons.Regular.PlusCircle, stringResource(R.string.keyboard_shortcut_add),
                 onClick = { choosingStyle = true })
         } else {
             val command = available[index]
@@ -199,7 +200,7 @@ internal fun KeyboardToolbarSettings(
     }
     if (customized) {
         SettingsCells(1, title = "Исходная раскладка") {
-            SettingsLinkRow(PhosphorIcons.Regular.ArrowCounterClockwise, stringResource(R.string.keyboard_toolbar_reset),
+            SettingsOperationButton(PhosphorIcons.Regular.ArrowCounterClockwise, stringResource(R.string.keyboard_toolbar_reset),
                 onClick = { confirmReset = true })
         }
     }
@@ -258,7 +259,7 @@ private fun CommandRow(
             val summary = when (item) {
                 is KeyboardToolbarItem.Style -> "Применяет этот стиль к выделенному или последнему введённому тексту."
                 is KeyboardToolbarItem.Command -> when (item.command) {
-                    KeyboardCommand.IMPROVE -> "Открывает стили, исправление и перевод."
+                    KeyboardCommand.IMPROVE -> "ИИ-стили, исправление и перевод: нужна Qwen3.5 2B в Мешочке Евы или подключённая Тень Евы с Qwen. Свои правила работают без модели."
                     KeyboardCommand.CLIPBOARD -> "Открывает буфер обмена для выбора и вставки текста."
                     KeyboardCommand.COMPACT -> "Сворачивает клавиши в компактную панель и обратно."
                     KeyboardCommand.SETTINGS -> "Открывает настройки Лапок."
@@ -266,6 +267,7 @@ private fun CommandRow(
                     KeyboardCommand.SELECT_ALL -> "Выделяет весь текст в текущем поле."
                     KeyboardCommand.COPY -> "Копирует выделенный текст в буфер обмена."
                     KeyboardCommand.IT_DICTATION -> "GigaAM-Dev (IT)"
+                    KeyboardCommand.FLOATING_KEYS -> "Переключает всю клавиатуру между плавающим и закреплённым режимами."
                     KeyboardCommand.SWIPE_MODE -> "Переключает свайп для набора слов и свайп для удаления."
                 }
             }

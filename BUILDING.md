@@ -1,3 +1,7 @@
+# Сборка 1.1.23
+
+Собирается из полного исходного архива с теми же Java/Gradle/SDK/NDK/Rust и зависимостями ниже. Google ML Kit SDK отсутствует в Лапках; самостоятельные компоненты устанавливаются отдельно. Подпись выполняется владельцем вне исходного архива; закрытых ключей нет. Проверки: tests/bridge/verify-production.py, tests/host/run-1.1.22.ps1 и актуальные Java policy tests. Исторические данные ниже относятся к прежним версиям.
+
 # Сборка LapkiEva 1.1.19
 
 Java 17, Gradle Wrapper 9.6.0, Android SDK 37.1, NDK 28.2.13676358, AGP 9.3.1, Kotlin 2.4.21, Rust target aarch64-linux-android и Python 3. Установите SDK/NDK и Rust отдельно, локальный `local.properties` не входит в архив. Первая сборка получает зависимости из Google Maven, Maven Central и Gradle Plugin Portal.

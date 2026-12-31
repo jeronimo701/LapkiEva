@@ -219,8 +219,9 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
         requestLayout()
     }
 
+    internal var floatingKeys = false
     internal val splitLetterLayout: Boolean
-        get() = !emoji && !numeric && !rawKeyEditor &&
+        get() = !floatingKeys && !emoji && !numeric && !rawKeyEditor &&
             KeyboardPreferences.split(Appearance.prefs(context), KeyboardPreferences.profile(resources.configuration))
 
     override fun onMeasure(w: Int, h: Int) {
@@ -242,7 +243,7 @@ class KeyboardSurface(context: Context, val action: (String) -> Unit,
             else (height - toolbar - grid.exteriorHeight).coerceAtLeast(0f) / grid.resizableHeight
         // Keep the measured IME and the first key face anchored. Only row pitches shrink;
         // the freed space is below the last row, so the editor and navigation do not jump.
-        val compression = if (emoji) 0 else KeyboardPreferences.profileCompression(prefs, KeyboardPreferences.profile(resources.configuration))
+        val compression = if (emoji || floatingKeys) 0 else KeyboardPreferences.profileCompression(prefs, KeyboardPreferences.profile(resources.configuration))
         rowsCompressed = compression > 0
         val keyScale = if (rowsCompressed) scale * (100 - compression) / 100f else scale
         if (grid != baseGrid || keyScale != rowScale) rowGeometryChanged = true

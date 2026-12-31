@@ -11,3 +11,4 @@
 -keep class com.facebook.soloader.** { *; }
 -keepclasseswithmembers,includedescriptorclasses class * { native <methods>; }
 -keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
+

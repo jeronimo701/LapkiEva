@@ -6,7 +6,7 @@ $test=Join-Path $Root 'tests/host'
 $qa=Join-Path $Root 'qa-punctuation-local'
 $out=Join-Path $qa 'classes'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-$sources=@('EditorInsertion.java','EditorHelpDocument.java','EditorExamples.java','DictationFinalPunctuation.java','DictationProfanity.java','DictationExpertRules.java','DictationSpacing.java','DictationDictionary.java','PersonalDictationCommands.java','LlmEditChunks.java','LlmEditPolicy.java','LlmEditPrompt.java','LongDictationPcm.java','QwenProgressLease.java','SpeechModelsPolicy.java','LapkiDictationSettings.java')|ForEach-Object{Join-Path $s $_}
+$sources=@('EditorInsertion.java','EditorHelpDocument.java','EditorExamples.java','DictationFinalPunctuation.java','DictationProfanity.java','DictationExpertRules.java','DictationSpacing.java','DictationDictionary.java','PersonalDictationCommands.java','LlmEditChunks.java','LlmEditPolicy.java','MlKitTranslationPlan.java','TranslationEnginePolicy.java','LlmEditPrompt.java','LongDictationPcm.java','QwenProgressLease.java','SpeechModelsPolicy.java','LapkiDictationSettings.java')|ForEach-Object{Join-Path $s $_}
 $sources+=@('RecoveryTranscript.java','editor/AccidentalShiftPolicy.java','editor/SelectionWrapPolicy.java','ui/KaomojiAccordionLayout.java')|ForEach-Object{Join-Path $e $_}
 $sources+=@(Get-ChildItem -LiteralPath $test -Filter '*.java' -Recurse -File|Select-Object -ExpandProperty FullName)
 javac -encoding UTF-8 -d $out $sources

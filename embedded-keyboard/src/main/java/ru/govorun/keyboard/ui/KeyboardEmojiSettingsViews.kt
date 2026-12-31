@@ -35,6 +35,7 @@ import com.product.ui.FeedCard
 import com.product.ui.ProductDivider
 import com.product.ui.ProductTokens
 import com.product.ui.SettingsLinkRow
+import com.product.ui.SettingsOperationButton
 import com.product.ui.SettingsLinkSwitchRow
 import com.product.ui.productFeedCard
 import kotlinx.coroutines.delay
@@ -117,7 +118,7 @@ internal fun EmojiSettingsOrder(
         while (dragged != null && state.scrollBy(direction * edge / 5) != 0f) delay(16)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(ProductTokens.Spacing.Lg)) {
-        FeedCard { SettingsLinkRow(title = "Добавить эмодзи", onClick = onBrowse) }
+        FeedCard { SettingsOperationButton(title = "Добавить эмодзи", onClick = onBrowse) }
         if (ordered.isEmpty()) Text("Пока здесь нет эмодзи", style = MaterialTheme.typography.bodyMedium)
         else Text("Перетащите эмодзи за ручку слева", style = MaterialTheme.typography.bodySmall)
         LazyColumn(state = state, modifier = Modifier.productFeedCard()

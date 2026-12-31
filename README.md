@@ -1,3 +1,5 @@
+> **Версия 1.1.23 / 62:** [изменения](RELEASE-v1.1.23.md), [QA](QA-LapkiEva-1.1.23.md), [роадмап](ROADMAP-1.1.23.md), [сборка](BUILDING.md). Офлайн-перевод через независимые компоненты, без встроенного Google SDK. Компоненты: [Мешочек Евы](https://github.com/jeronimo701/EvaBag/releases/latest), [Переводчик Евы](https://github.com/jeronimo701/EvaTranslator/releases/latest).
+
 > **Актуальная версия 1.1.22 / 45:** стабильный выпуск; [изменения](RELEASE-v1.1.22.md), [QA](QA-LapkiEva-1.1.22.md), [роадмап](ROADMAP-1.1.22.md), [справка и примеры](DEFAULT-RULES-1.1.22.md). Физический тест предстоит.
 
 > **Актуальная версия 1.1.21 / 44:** подписанный кандидат; [изменения](RELEASE-v1.1.21.md), [QA](QA-LapkiEva-1.1.21.md), [роадмап](ROADMAP-1.1.21.md), [справка и примеры](DEFAULT-RULES-1.1.21.md). Физический тест предстоит.

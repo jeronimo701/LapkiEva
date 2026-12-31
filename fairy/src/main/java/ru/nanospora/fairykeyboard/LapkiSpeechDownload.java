@@ -13,7 +13,7 @@ import java.util.UUID;
 /** Downloads only the packaged public GigaAM archive, never text or recordings. */
 final class LapkiSpeechDownload {
  static final SharedGiga.Speech MODEL=SharedGiga.Speech.GIGA4;
- static final int RUNNING=0, READY=1, FAILED=2;
+ static final int RUNNING=0, READY=1, FAILED=2, WAITING=3;
  private static final String KEY="download";
  private static final String MODEL_KEY="model_id";
  private static final String REINSTALL_KEY="reinstall";
@@ -54,6 +54,7 @@ final class LapkiSpeechDownload {
    int percent=(int)Math.max(0,bytes*100/limit);
    if(status==DownloadManager.STATUS_SUCCESSFUL)return new Progress(READY,100);
    if(status==DownloadManager.STATUS_FAILED)return new Progress(FAILED,percent);
+  if(status==DownloadManager.STATUS_PENDING||status==DownloadManager.STATUS_PAUSED)return new Progress(WAITING,percent);
    return new Progress(RUNNING,percent);
   }catch(RuntimeException ignored){return new Progress(FAILED,0);}
  }

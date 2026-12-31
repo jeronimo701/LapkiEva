@@ -85,10 +85,25 @@ final class LlmEditPolicy {
  private static boolean sameMultiset(List<String> a,List<String> b){
   var x=new ArrayList<>(a);var y=new ArrayList<>(b);java.util.Collections.sort(x);java.util.Collections.sort(y);return x.equals(y);
  }
+ /** The original Qwen limit/validation remains unchanged. */
  static String validate(String original,String output,String operation){
-  if(!acceptsInput(original)||output==null||operation==null)return null;
+  if(!acceptsInput(original))return null;
+  return validateBounded(original,output,operation,1080);
+ }
+ /** Only Google whole-text mode may use a larger budget, never Qwen or styles. */
+ static boolean acceptsWholeTranslationInput(String text){
+  return text!=null&&!text.isBlank()&&text.length()<=LlmEditChunks.MAX_TOTAL&&!BAD.matcher(text).find()
+    &&text.indexOf(96)<0&&MlKitTranslationPlan.wellFormed(text);
+ }
+ static String validateWholeTranslation(String original,String output,String operation){
+  if(!TranslationEnginePolicy.translates(operation)||!acceptsWholeTranslationInput(original)
+     ||output==null||output.indexOf(96)>=0||!MlKitTranslationPlan.wellFormed(output))return null;
+  return validateBounded(original,output,operation,LlmEditChunks.MAX_TOTAL*2);
+ }
+ private static String validateBounded(String original,String output,String operation,int maximumOutput){
+  if(output==null||operation==null)return null;
   String result=output.strip();
-  if(result.isBlank()||result.length()>1080||BAD.matcher(result).find()||HEADER.matcher(result).find()||result.contains("\u0060\u0060"))return null;
+  if(result.isBlank()||result.length()>maximumOutput||BAD.matcher(result).find()||HEADER.matcher(result).find()||result.contains("\u0060\u0060"))return null;
   boolean toRu=operation.equals("EN_TO_RU"),toEn=operation.equals("RU_TO_EN");
   boolean translated=toRu||toEn;
   if(translated&&original.strip().equalsIgnoreCase(result))return null;

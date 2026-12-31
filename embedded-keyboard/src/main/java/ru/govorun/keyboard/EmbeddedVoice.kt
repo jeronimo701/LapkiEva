@@ -31,6 +31,10 @@ interface EmbeddedVoiceProvider {
     val keyboardEditMinimumCharacters: Int
     val keyboardEditMaximumCharacters: Int
     val keyboardSmartEditsAvailable: Boolean
+    val keyboardNeuralEditsAvailable: Boolean get() = keyboardSmartEditsAvailable
+    val keyboardEditUnavailableHint: String? get() = null
+    /** Refresh model readiness off the typing/UI path; notify only when state changes. */
+    fun refreshKeyboardEditAvailability(onChanged: () -> Unit) {}
     fun keyboardEditStyleAvailable(style: String?): Boolean = keyboardSmartEditsAvailable
     val keyboardEditNetworkBlock: String? get() = null
     val keyboardEditNeedsSubscription: Boolean get() = false

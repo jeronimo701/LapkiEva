@@ -32,6 +32,9 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         applicationId = "ru.nanospora.fairykeyboard"
+        resValue("string", "fairy_name", "Лапки Евы")
+        resValue("string", "embedded_keyboard_label", "Лапки Евы")
+        resValue("string", "keyboard_spell_checker_name", "Лапки Евы")
         minSdk = 31
         targetSdk = 35
         if (lapkiLlamaSrc != null) {
@@ -43,8 +46,8 @@ android {
             ndk { abiFilters += if (providers.gradleProperty("lapkiArm64").orNull == "true")
                 listOf("arm64-v8a") else listOf("arm64-v8a","x86_64") }
         }
-        versionCode = 45
-        versionName = "1.1.22"
+        versionCode = 62
+        versionName = "1.1.23"
         if (providers.gradleProperty("lapkiArm64").orNull == "true") { ndk { abiFilters += "arm64-v8a" } }
     }
     compileOptions {
@@ -63,7 +66,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-release.pro")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; resValues = true }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 val execuTorchArchive: File by rootProject.extra

@@ -95,7 +95,8 @@ final class SharedGiga {
   return false;
  }
  static boolean useLocalSpeech(Context c) {
-  return c.getSharedPreferences(PREF,0).getBoolean("use_local",!providerInstalled(c));
+  var prefs=c.getSharedPreferences(PREF,0);
+  return SpeechModelsPolicy.preferLocal(prefs.contains("use_local")?prefs.getBoolean("use_local",false):null,providerInstalled(c));
  }
  static void useLocalSpeech(Context c,boolean local) {
   c.getSharedPreferences(PREF,0).edit().putBoolean("use_local",local).apply();
@@ -105,7 +106,13 @@ final class SharedGiga {
   for (var model : Speech.values()) if (LapkiLocalSpeechStore.ready(c,model)) result.add(model);
   return result;
  }
- static boolean providerInstalled(Context c){return c.getPackageManager().resolveContentProvider(AUTHORITY,0)!=null;}
+ static boolean providerInstalled(Context c){
+  var pm=c.getPackageManager();
+  var info=pm.resolveContentProvider(AUTHORITY,0);
+  return info!=null&&"ru.nanospora.evabag".equals(info.packageName)&&
+    pm.checkSignatures(c.getPackageName(),info.packageName)==android.content.pm.PackageManager.SIGNATURE_MATCH&&
+    c.checkSelfPermission("ru.nanospora.evabag.permission.READ_MODELS")==android.content.pm.PackageManager.PERMISSION_GRANTED;
+ }
  static Future<?> prepare(Context c,String preferred) {
   if(!LapkiRnntStore.isRnnt(preferred)&&!providerInstalled(c)&&!hasLocalSpeech(c))return null;
   Context app=c.getApplicationContext();

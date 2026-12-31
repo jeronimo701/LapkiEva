@@ -58,8 +58,10 @@ internal fun KeyboardHeader.updateVoiceControls() {
     if (showRestore) restoreButton.contentDescription = localAction?.takeIf { it.restore }?.label ?: "Вернуть текст"
     val showContextualEdit = !full || editMode != KeyboardContextualEdit.NONE
     val showEdit = showContextualEdit && expanded && !showRecordingControls && !showRestore && (!showCommands || hasEditHistory)
-    compactEditButton.visibility = if (showEdit) VISIBLE else GONE
     val prefs = Appearance.prefs(context)
+    val hideDictatedEdit = dictatedEditContext && editMode == KeyboardContextualEdit.TYPED &&
+        !prefs.getBoolean(KeyboardDictationActions.IMPROVE, true)
+    compactEditButton.visibility = if (showEdit && !hideDictatedEdit) VISIBLE else GONE
     val recent = !showWrap && full && expanded && !rail && !showRestore && !showCommands && !showAutofill && !tools.editState().pending &&
         (prefs.getBoolean(KeyboardDictationActions.TRANSLATE, true) || prefs.getBoolean(KeyboardDictationActions.NOTE, true)) && tools.hasRecentDictation()
     translatedButton.visibility = if (recent && prefs.getBoolean(KeyboardDictationActions.TRANSLATE, true)) VISIBLE else GONE

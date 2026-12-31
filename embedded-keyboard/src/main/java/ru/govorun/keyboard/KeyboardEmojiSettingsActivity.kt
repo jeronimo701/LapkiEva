@@ -24,6 +24,7 @@ import com.product.ui.ProductSettingsScaffold
 import com.product.ui.ProductTokens
 import com.product.ui.ProductTopAction
 import com.product.ui.SettingsLinkRow
+import com.product.ui.SettingsOperationButton
 import com.product.ui.SettingsSection
 import com.product.ui.SettingsSwitchRow
 import com.product.ui.productSettingsPadding
@@ -149,7 +150,7 @@ private fun EmojiSettings(
                                 open = { editor = item.id }, toggle = { update(item.copy(enabled = it)) })
                         }
                         ProductDivider()
-                        SettingsLinkRow(title = "Создать категорию", onClick = { name = ""; editingName = true })
+                        SettingsOperationButton(title = "Создать категорию", onClick = { name = ""; editingName = true })
                     }
                 }
                 item {
@@ -160,7 +161,7 @@ private fun EmojiSettings(
                         })
                         if (hasRecent) {
                             ProductDivider()
-                            SettingsLinkRow(title = "Очистить недавние эмодзи", onClick = { clearingRecent = true })
+                            SettingsOperationButton(title = "Очистить недавние эмодзи",outlined=true, onClick = { clearingRecent = true })
                         }
                     }
                 }

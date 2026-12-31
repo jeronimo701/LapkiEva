@@ -25,7 +25,7 @@ internal fun KeyboardService.createKeyboardInputView(): View {
     var navigationBottom = 0
     root = object : LinearLayout(this) {
         override fun onMeasure(width: Int, height: Int) {
-            if (this.height == 0 && surfaceInitialized && !surface.compact && !header.floating) {
+            if (this.height == 0 && surfaceInitialized && !surface.compact && !header.floating && floatingKeys?.active != true) {
                 val bottom = dockedKeyboardSystemBottom(this, window.window, rootWindowInsets) + (keyboardExtraBottom(this) - (lowerTools?.reservedHeight ?: 0)).coerceAtLeast(0)
                 setPadding(paddingLeft, paddingTop, paddingRight, bottom)
             }
@@ -124,6 +124,10 @@ internal fun KeyboardService.createKeyboardInputView(): View {
     }.apply {
         orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false; addOnLayoutChangeListener { v, l, _, r, _, previousLeft, _, previousRight, _ -> if (r - l != previousRight - previousLeft) v.requestApplyInsets() }
         setOnApplyWindowInsetsListener { v,insets ->
+            if (floatingKeys?.active == true) {
+                floatingKeys?.requestLayout()
+                return@setOnApplyWindowInsetsListener insets
+            }
             navigationBottom = applyKeyboardWindowLayout(v,
                 if (surfaceInitialized) surface else null,
                 if (headerInitialized) header else null,
@@ -149,6 +153,7 @@ internal fun KeyboardService.createKeyboardInputView(): View {
         previewWords = ::previewDelete, finishWords = ::finishDelete, addDictionaryWord = ::addDictionaryWord,
         settings={ (application as EmbeddedVoiceProvider).openGovorun(this) },
         compact={ surface.compact = !surface.compact; keyboardLayout.onManualChange(currentInputEditorInfo, surface.compact); surface.emoji = false; resize() }, changeCompactDock=::changeCompactDock,
+        toggleFloatingKeys={ floatingKeys?.toggle() },
         microphoneAction={
         if (password || surface.numeric) { status = "Голос недоступен для этого поля"; refreshBar() }
         else if (voice.capturing || voice.phase == VoicePhase.CONNECTING) voice.stop()
@@ -196,5 +201,6 @@ internal fun KeyboardService.createKeyboardInputView(): View {
             }
         }
     }
-    refreshBar(); return root
+    val host = FloatingKeyboardHost(this)
+    refreshBar(); return host
 }

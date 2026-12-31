@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import com.product.ui.SettingsCells
 import com.product.ui.SettingsInfoRow
 import com.product.ui.SettingsLinkRow
+import com.product.ui.SettingsOperationButton
 import com.product.ui.SettingsSwitchRow
 import kotlinx.coroutines.*
 
@@ -55,14 +56,14 @@ import kotlinx.coroutines.*
         when(index) {
             0 -> SettingsLinkRow(title="GigaAM v4 CTC / прежние модели",summary=if(!rnnt)"Выбрана (обычная модель)" else "Обычный режим, проверенная модель",onClick={LapkiRnntStore.selectNormal(app,false);rnnt=false;it=false})
             1 -> SettingsLinkRow(title="GigaAM v4 RNNT",summary=if(rnnt)"Выбрана" else if(base)"Готова к выбору" else "Нужна загрузка — 238 МиБ",onClick={if(base){LapkiRnntStore.selectNormal(app,true);rnnt=true;it=false}else status="Сначала загрузите базовую RNNT."})
-            2 -> SettingsLinkRow(title=if(LapkiRnntStore.localReady(app,LapkiRnntStore.BASE_ID))"Переустановить RNNT" else "Скачать RNNT в Лапки · 249,4 МБ",summary=if(base && !LapkiRnntStore.localReady(app,LapkiRnntStore.BASE_ID))"Готова в Мешочке, можно использовать без загрузки в Лапки." else "Одна база и общий энкодер для RNNT и IT",onClick={download(LapkiRnntStore.BASE_ID)})
-            3 -> SettingsLinkRow(title=if(LapkiRnntStore.localReady(app,LapkiRnntStore.DEV_ID))"Переустановить IT-патч" else "Скачать GigaAM-Dev (IT) в Лапки · 6,4 МБ",summary=if(patch && !LapkiRnntStore.localReady(app,LapkiRnntStore.DEV_ID))"Готов в Мешочке, можно использовать без загрузки в Лапки." else "Только дополнительный декодер, без копии энкодера",onClick={if(base)download(LapkiRnntStore.DEV_ID) else status="Сначала загрузите RNNT."})
+            2 -> SettingsOperationButton(title=if(LapkiRnntStore.localReady(app,LapkiRnntStore.BASE_ID))"Переустановить RNNT" else "Скачать RNNT в Лапки · 249,4 МБ",summary=if(base && !LapkiRnntStore.localReady(app,LapkiRnntStore.BASE_ID))"Готова в Мешочке, можно использовать без загрузки в Лапки." else "Одна база и общий энкодер для RNNT и IT",onClick={download(LapkiRnntStore.BASE_ID)})
+            3 -> SettingsOperationButton(title=if(LapkiRnntStore.localReady(app,LapkiRnntStore.DEV_ID))"Переустановить IT-патч" else "Скачать GigaAM-Dev (IT) в Лапки · 6,4 МБ",summary=if(patch && !LapkiRnntStore.localReady(app,LapkiRnntStore.DEV_ID))"Готов в Мешочке, можно использовать без загрузки в Лапки." else "Только дополнительный декодер, без копии энкодера",onClick={if(base)download(LapkiRnntStore.DEV_ID) else status="Сначала загрузите RNNT."})
             4 -> SettingsSwitchRow(title="GigaAM-Dev (IT)",summary=if(!rnnt)"Доступен только при выбранной RNNT" else if(!patch)"Нужен IT-патч" else "Технические термины. Включается вручную.",checked=it&&rnnt&&base&&patch,enabled=rnnt&&base&&patch,onCheckedChange={on -> LapkiRnntStore.selectIt(app,on);it=on})
         }
     }
     if(downloading!=null) SettingsCells(2) { index ->
         if(index==0)SettingsInfoRow(title="Загрузка: $progress%",summary="Проверка SHA-256 перед установкой.")
-        else SettingsLinkRow(title="Отменить",onClick={job?.cancel()})
+        else SettingsOperationButton(title="Отменить",outlined=true,onClick={job?.cancel()})
     }
     if(status.isNotEmpty()) SettingsCells(1) { SettingsInfoRow(title=status) }
 }

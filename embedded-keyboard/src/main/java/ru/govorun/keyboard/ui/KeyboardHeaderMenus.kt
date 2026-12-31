@@ -40,7 +40,7 @@ internal fun KeyboardHeader.showEditStyles(anchor: View, inTools: Boolean = fals
         }
         val label = if (subscription) R.string.keyboard_edit_about_subscription else R.string.keyboard_edit_open_settings
         val action = ProductTextStyleItem(context.getText(label), { host.openKeyboardEditAccess(context, subscription) })
-        panelMenu.showEdit(anchor, context.getText(message), recovery + action, beside)
+        panelMenu.showEdit(anchor, host.keyboardEditUnavailableHint ?: context.getText(message), recovery + action, beside)
         return
     }
     val target = when {
@@ -56,7 +56,7 @@ internal fun KeyboardHeader.showEditStyles(anchor: View, inTools: Boolean = fals
     fun item(style: KeyboardEditStyle) =
         ProductTextStyleItem(style.name, { commandBar.applyMenuStyle(style, target, inTools) })
     val items = groupedTextActions(remember, textStyles.map(::item) + restore, translations.map(::item))
-    panelMenu.showEdit(anchor, "", items, beside, title = null)
+    panelMenu.showEdit(anchor, host.keyboardEditUnavailableHint.orEmpty(), items, beside, title = null)
 }
 
 private fun groupedTextActions(vararg groups: List<ProductTextStyleItem>): List<ProductTextStyleItem> =

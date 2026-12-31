@@ -31,5 +31,7 @@ final class SpeechModelsPolicy {
    for(String id:CTC_ORDER)if(set.contains(id))return id;
   return "";
  }
+ /** Default is EvaBag only if the compatible provider is present; an explicit choice always wins. */
+ static boolean preferLocal(Boolean manualChoice,boolean bagProviderPresent){return manualChoice!=null?manualChoice:!bagProviderPresent;}
  private SpeechModelsPolicy(){}
 }

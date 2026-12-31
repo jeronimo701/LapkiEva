@@ -69,10 +69,27 @@ class FairyApp : Application(), EmbeddedVoiceProvider {
     override fun compactKeyboardOnVolumeHold() = false
     override val keyboardEditMinimumCharacters get() = 1
     override val keyboardEditMaximumCharacters get() = LlmEditChunks.MAX_TOTAL
+    private val textModelReadiness by lazy { TextEditModelReadiness(this) }
     private fun hasPersonalRules() = LapkiDictationSettings.personalRules(this).isNotBlank()
-    override val keyboardSmartEditsAvailable get() = hasPersonalRules() || SharedTextEdits.supported() || FairyModelLink.available(this)
-    override fun keyboardEditStyleAvailable(style: String?): Boolean =
-        if (style == "CUSTOM") hasPersonalRules() else SharedTextEdits.supported() || FairyModelLink.available(this)
+    override fun refreshKeyboardEditAvailability(onChanged: () -> Unit) {
+        textModelReadiness.refresh(onChanged)
+        if (LapkiTranslation.engine(this) == TranslationEnginePolicy.EXTERNAL) LapkiTranslation.refresh(this, onChanged)
+    }
+    override val keyboardNeuralEditsAvailable get() = textModelReadiness.state.let { TextEditModelPolicy.neural(it.direct, it.shadow) }
+    override val keyboardSmartEditsAvailable get() = textModelReadiness.state.let {
+        TranslationEnginePolicy.any(LapkiTranslation.engine(this), TextEditModelPolicy.neural(it.direct, it.shadow), LapkiTranslation.ready(this), hasPersonalRules())
+    }
+    override val keyboardEditUnavailableHint: String? get() = when {
+        keyboardNeuralEditsAvailable && (LapkiTranslation.engine(this) != TranslationEnginePolicy.EXTERNAL || LapkiTranslation.ready(this)) -> null
+        LapkiTranslation.engine(this) == TranslationEnginePolicy.EXTERNAL && !LapkiTranslation.ready(this) -> LapkiTranslation.unavailableHint(this)
+        LapkiTranslation.engine(this) == TranslationEnginePolicy.EXTERNAL && LapkiTranslation.ready(this) -> LapkiTranslation.providerLabel(this)+" доступен без Qwen. Для ИИ-стилей требуется Qwen; свои правила работают без модели."
+        else -> "Для ИИ-стилей и перевода скачай Qwen3.5 2B в Мешочке Евы или подключи Тень Евы с Qwen. Свои правила работают без модели."
+    }
+    override fun keyboardEditStyleAvailable(style: String?): Boolean = textModelReadiness.state.let {
+        if (LapkiTranslation.external(this, style)) return@let LapkiTranslation.ready(this)
+        TextEditModelPolicy.style(it.direct, it.shadow, hasPersonalRules(), style == "CUSTOM",
+            style?.let { id -> QwenCustomStyles.promptOverride(this, id) != null } == true)
+    }
     override fun keyboardEditStyles() = listOf(
         KeyboardEditStyle(KeyboardEditStyle.MINIMAL, "Исправить"),
         KeyboardEditStyle("BUSINESS", "Деловой"),
@@ -83,8 +100,8 @@ class FairyApp : Application(), EmbeddedVoiceProvider {
         KeyboardEditStyle("BIBLICAL", QwenCustomStyles.name(this, "BIBLICAL")),
         KeyboardEditStyle("YODA", QwenCustomStyles.name(this, "YODA")),
         KeyboardEditStyle("STONE", QwenCustomStyles.name(this, "STONE")),
-        KeyboardEditStyle("RU_TO_EN", "Перевести на английский"),
-        KeyboardEditStyle("EN_TO_RU", "Перевести на русский"),
+        KeyboardEditStyle("RU_TO_EN", if (LapkiTranslation.external(this, "RU_TO_EN")) LapkiTranslation.providerLabel(this)+" → английский" else "Перевод на английский"),
+        KeyboardEditStyle("EN_TO_RU", if (LapkiTranslation.external(this, "EN_TO_RU")) LapkiTranslation.providerLabel(this)+" → русский" else "Перевод на русский"),
     )
     override suspend fun setKeyboardControlsOnLeft(onLeft: Boolean): Boolean {
         Appearance.prefs(this).edit().putBoolean("fairy_tools_left", onLeft).apply()

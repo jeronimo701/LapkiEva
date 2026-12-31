@@ -66,7 +66,8 @@ internal enum class KeyboardCommand(val label: Int, val icon: Int) {
     SELECT_ALL(R.string.keyboard_select_all, R.drawable.ic_keyboard_select_all),
     COPY(R.string.keyboard_copy_selection, R.drawable.ic_keyboard_copy),
     SWIPE_MODE(R.string.keyboard_command_swipe_mode, R.drawable.ic_keyboard_swipe_mode),
-    IT_DICTATION(R.string.keyboard_it_dictation, com.product.ui.R.drawable.ic_it_code);
+    IT_DICTATION(R.string.keyboard_it_dictation, com.product.ui.R.drawable.ic_it_code),
+    FLOATING_KEYS(R.string.keyboard_command_floating_keys, R.drawable.ic_keyboard_float);
 
     companion object {
         const val ORDER = "keyboard_command_order"
@@ -120,7 +121,8 @@ internal data class KeyboardCommandLayout(
         private const val OWN_SUFFIX = "_self_hosted"
         private val keys = listOf(KeyboardCommand.ORDER, HIDDEN, POSITION)
         private val hiddenByDefault = setOf(KeyboardCommand.DICTATION_DICTIONARY.name,
-            KeyboardCommand.SELECT_ALL.name, KeyboardCommand.COPY.name, KeyboardCommand.SWIPE_MODE.name)
+            KeyboardCommand.SELECT_ALL.name, KeyboardCommand.COPY.name, KeyboardCommand.SWIPE_MODE.name,
+            KeyboardCommand.FLOATING_KEYS.name)
         private fun scoped(key: String, selfHosted: Boolean) = if (selfHosted) key + OWN_SUFFIX else key
         fun isPreference(key: String?) = key in keys || key?.removeSuffix(OWN_SUFFIX) in keys
         fun defaults() = KeyboardCommandLayout(KeyboardCommand.entries.map(KeyboardCommand::name),
@@ -185,6 +187,8 @@ internal class KeyboardCommandBar(
     openModes: (View) -> Boolean,
     openEditStyles: (View) -> Unit,
     private val onModeChanged: () -> Unit,
+    private val toggleFloatingKeys: () -> Unit,
+    private val floatingKeysActive: () -> Boolean,
 ) : FrameLayout(context) {
     private var manuallyOpen = false
     val open get() = manuallyOpen
@@ -231,6 +235,25 @@ internal class KeyboardCommandBar(
         itButton.alpha = if(mode == 3) 1f else .42f
         KeyboardIcons.tintHeaderButton(itButton, if(mode == 3) palette.accent else palette.muted)
     }
+    private val floatingKeysButton = KeyboardIcons.headerButton(context, KeyboardCommand.FLOATING_KEYS.icon,
+        context.getString(R.string.keyboard_command_floating_keys), ::switchFloatingKeys).withCommandPulse(::switchFloatingKeys)
+    private fun switchFloatingKeys() {
+        toggleFloatingKeys()
+        updateFloatingKeysButton(floatingKeysButton.isEnabled)
+        floatingKeysButton.announceForAccessibility(floatingKeysButton.contentDescription)
+    }
+
+    private fun updateFloatingKeysButton(available: Boolean) {
+        val active = floatingKeysActive()
+        floatingKeysButton.isSelected = active
+        floatingKeysButton.setImageResource(if (active) R.drawable.ic_keyboard_dock else R.drawable.ic_keyboard_float)
+        floatingKeysButton.contentDescription = context.getString(if (active) R.string.keyboard_command_dock_keys else R.string.keyboard_command_floating_keys)
+        floatingKeysButton.tooltipText = floatingKeysButton.contentDescription
+        floatingKeysButton.isEnabled = available
+        floatingKeysButton.alpha = if (available) 1f else .38f
+        KeyboardIcons.tintHeaderButton(floatingKeysButton, if (active) palette.accent else palette.muted)
+    }
+
     private val buttons = mapOf(
         KeyboardCommand.IMPROVE to improveButton,
         KeyboardCommand.CLIPBOARD to clipboardButton,
@@ -241,6 +264,7 @@ internal class KeyboardCommandBar(
         KeyboardCommand.DICTATION_DICTIONARY to dictionaryButton,
         KeyboardCommand.SWIPE_MODE to swipeButton,
         KeyboardCommand.IT_DICTATION to itButton,
+        KeyboardCommand.FLOATING_KEYS to floatingKeysButton,
     )
     private var commandLayout: KeyboardCommandLayout? = null
     private val prefs = Appearance.prefs(context)
@@ -357,6 +381,7 @@ internal class KeyboardCommandBar(
         refreshOrder(retint)
         updateSwipeButton(available)
         updateItButton(available)
+        updateFloatingKeysButton(available)
         clipboardButton.isEnabled = clipboardAllowed
         clipboardButton.alpha = if (clipboardAllowed) 1f else .38f
         selectAllButton.isEnabled = available && actions.canSelectAll()
@@ -371,10 +396,13 @@ internal class KeyboardCommandBar(
         if (!state.pending) runningItem = null
         val canEdit = available && !state.pending && state != KeyboardEditState.UNAVAILABLE
         val canChooseStyle = canEdit && actions.defaultEditAvailable()
+        val provider = context.applicationContext as? EmbeddedVoiceProvider
+        val modelReady = provider?.keyboardNeuralEditsAvailable ?: canChooseStyle
         KeyboardIcons.tintHeaderButton(improve.view, p.muted)
         val improveBusy = busy && runningItem == KeyboardCommand.IMPROVE.name
         improve.setProgressLabel(editProgressLabel)
-        improve.render(enabled = available && !state.pending, muted = !canChooseStyle && !improveBusy, busy = improveBusy,
+        improve.render(enabled = available && !state.pending, muted = (!canChooseStyle || !modelReady) && !improveBusy, busy = improveBusy,
+            labelOverride = if (!modelReady) provider?.keyboardEditUnavailableHint else null,
             readyIcon = keyboardTextEditIcon(actions.selfHostedEdits()))
         shortcutButtons.forEach { (key, button) ->
             button.setProgressLabel(editProgressLabel)

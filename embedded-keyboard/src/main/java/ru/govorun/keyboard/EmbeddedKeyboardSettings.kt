@@ -46,6 +46,7 @@ import com.product.ui.SettingsSwitchRow
 import com.product.ui.productSettingsPadding
 import kotlin.math.roundToInt
 import ru.govorun.keyboard.suggestions.KEY_AUTO_CORRECT
+import ru.govorun.keyboard.suggestions.KEY_SPACE_COMPLETION
 import ru.govorun.keyboard.suggestions.KEY_NEURAL_NEXT
 import ru.govorun.keyboard.suggestions.KEY_NEURAL_IDLE
 import ru.govorun.keyboard.suggestions.KEY_NEURAL_IDLE_SECONDS
@@ -73,7 +74,7 @@ class SetupActivity : ComponentActivity() {
         val portraitHeight: Int, val landscapeHeight: Int, val automaticBottom: Boolean, val manualBottom: Int, val bottomCompression: Int, val font: Int, val weight: Int, val spaceGestures: Boolean, val gestureDelete: Boolean, val autoCaps: Boolean,
         val accidentalShift: Boolean, val doubleSpacePeriod: Boolean, val longPressDigits: Boolean, val symbolHints: Boolean,
         val keyPressPreview: Boolean, val sound: Boolean,
-        val suggestions: Boolean, val typedSuggestions: Boolean, val autoCorrect: Boolean, val neuralNext: Boolean,
+        val suggestions: Boolean, val typedSuggestions: Boolean, val autoCorrect: Boolean, val spaceCompletion: Boolean, val neuralNext: Boolean,
         val neuralIdle: Boolean, val neuralIdleSeconds: Int,
         val profanity: Boolean, val haze: RecordingHazeOptions,
         val panelGestures: Boolean, val floatingLandscape: Boolean, val emojiKey: Boolean, val inlineAutofill: Boolean,
@@ -148,7 +149,7 @@ class SetupActivity : ComponentActivity() {
         KeyboardPreferences.keyPressPreviewEnabled(prefs),
         prefs.getBoolean(KeyboardPreferences.SOUND, false),
         prefs.getBoolean(KeyboardPreferences.SUGGESTIONS, true), prefs.getBoolean(KeyboardPreferences.TYPED_SUGGESTIONS, true),
-        prefs.getBoolean(KEY_AUTO_CORRECT, true), prefs.getBoolean(KEY_NEURAL_NEXT, true),
+        prefs.getBoolean(KEY_AUTO_CORRECT, true), prefs.getBoolean(KEY_SPACE_COMPLETION, false), prefs.getBoolean(KEY_NEURAL_NEXT, true),
         prefs.getBoolean(KEY_NEURAL_IDLE, false), neuralIdleSeconds(prefs.getInt(KEY_NEURAL_IDLE_SECONDS, 60)),
         prefs.getBoolean(KeyboardPreferences.PROFANITY, true),
         prefs.recordingHazeOptions(),
@@ -375,6 +376,9 @@ class SetupActivity : ComponentActivity() {
                         saveProfile { putBoolean(profile.key(KeyboardScreenProfile.Preference.LAYOUT), enabled) }
                     })
                 divider()
+                val floatingKeysEnabled = prefs.getBoolean(profile.key(KeyboardScreenProfile.Preference.FLOATING), false)
+                SettingsSwitchRow("Плавающая клавиатура", summary = "Перемещение и изменение размера всей клавиатуры. Настройки сохраняются отдельно для этого экрана.", checked = floatingKeysEnabled, onCheckedChange = { enabled -> saveProfile { putBoolean(profile.key(KeyboardScreenProfile.Preference.FLOATING), enabled) } })
+                divider()
                 val widths = KeyboardPreferences.profileWidthSteps
                 SettingsSliderRow("Ширина клавиатуры", "$profileWidth%", widths.indexOf(profileWidth).toFloat(),
                     0f..widths.lastIndex.toFloat(), widths.size - 2,
@@ -532,6 +536,7 @@ class SetupActivity : ComponentActivity() {
                 toggle("Заглавная буква автоматически", values.autoCaps) { save { putBoolean(KeyboardPreferences.CAPITALS, it) } }
                 divider()
                 toggle("Исправлять опечатки", values.autoCorrect) { save { putBoolean(KEY_AUTO_CORRECT, it) } }
+                toggle("Дополнять слово пробелом", values.spaceCompletion) { save { putBoolean(KEY_SPACE_COMPLETION, it) } }
                 divider()
                 toggle("Исправлять случайный Shift", values.accidentalShift, summary = "Ввод русских слов: одиночная случайная заглавная внутри слова перед проверкой орфографии. Имена, акронимы и сохранённые написания не меняются.") { save { putBoolean(KeyboardPreferences.ACCIDENTAL_SHIFT, it) } }
                 divider()

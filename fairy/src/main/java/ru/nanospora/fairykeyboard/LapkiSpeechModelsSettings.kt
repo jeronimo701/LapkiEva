@@ -2,6 +2,9 @@
 package ru.nanospora.fairykeyboard
 
 import android.content.Context
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -26,6 +29,7 @@ import androidx.compose.runtime.*
 import com.product.ui.SettingsCells
 import com.product.ui.SettingsInfoRow
 import com.product.ui.SettingsLinkRow
+import com.product.ui.SettingsOperationButton
 import com.product.ui.SettingsSwitchRow
 import kotlinx.coroutines.*
 import java.util.Locale
@@ -79,7 +83,7 @@ private fun snapshot(c:Context):ModelsSnapshot {
     return ModelsSnapshot(packs.filter{it.localReady(c)}.map{it.id}.toSet(),shared,packs.associate{it.id to it.localBytes(c)},SharedGiga.busy(),installed)
 }
 
-@Composable internal fun LapkiSpeechModelsSettings(context:Context,bagAvailability:Boolean?,directTextStatus:String,downloadBag:()->Unit) {
+@Composable internal fun LapkiSpeechModelsSettings(context:Context,bagAvailability:Boolean?,directTextStatus:String,downloadBag:()->Unit,wizardMode:Boolean=false) {
     val app=context.applicationContext
     val scope=rememberCoroutineScope()
     var state by remember{mutableStateOf(ModelsSnapshot(emptySet(),emptySet(),emptyMap(),false,bagAvailability==true))}
@@ -93,7 +97,17 @@ private fun snapshot(c:Context):ModelsSnapshot {
     var importPack by remember{mutableStateOf<DictationPack?>(null)}
     var active by remember{mutableStateOf<DictationPack?>(null)}
     var progress by remember{mutableIntStateOf(0)}
-    var dmId by remember{mutableLongStateOf(LapkiSpeechDownload.active(app))}
+    var pendingDm by remember{mutableLongStateOf(LapkiSpeechDownload.active(app))}
+    val background by SpeechDownloadWork.states.collectAsState()
+    val permissionPrefs=remember{app.getSharedPreferences("lapki_speech_download_ui",0)}
+    val notificationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
+    fun promptForProgressNotification() {
+        if(Build.VERSION.SDK_INT>=33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
+            !permissionPrefs.getBoolean("asked",false)) {
+            permissionPrefs.edit().putBoolean("asked",true).apply()
+            runCatching{notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}
+        }
+    }
     var job by remember{mutableStateOf<Job?>(null)}
     var cancelling by remember{mutableStateOf(false)}
     var deleting by remember{mutableStateOf(false)}
@@ -103,11 +117,13 @@ private fun snapshot(c:Context):ModelsSnapshot {
     var olderOpen by rememberSaveable{mutableStateOf(false)}
     var manageOpen by rememberSaveable{mutableStateOf(false)}
     var loaded by remember{mutableStateOf(false)}
-    val operation=active!=null||dmId>=0||cancelling
+    val operation=active!=null||background.active||pendingDm>=0||cancelling
     suspend fun refresh(){
         state=withContext(Dispatchers.IO){snapshot(app)}
+        pendingDm=LapkiSpeechDownload.active(app)
+        if(!background.active&&pendingDm<0) LapkiSpeechDownloadService.takeInterrupted(app)?.let{msg=it}
         val next=SpeechModelsPolicy.migrate(SharedGiga.selected(app),LapkiRnntStore.normal(app),SharedGiga.busy(),state.local,state.bag)
-        if(next.isNotEmpty()){
+        if(!wizardMode && next.isNotEmpty()){
             if(next==SpeechModelsPolicy.RNNT)LapkiRnntStore.selectNormal(app,true)
             else SharedGiga.select(app,next)
         }
@@ -140,43 +156,29 @@ private fun snapshot(c:Context):ModelsSnapshot {
         val p=importPack;importPack=null
         if(uri!=null&&p!=null&&!operation){progress=0;msg="";job=scope.launch{installArchive(p,uri,p.id in state.local||p.localBytes(app)>0)}}
     }
-    LaunchedEffect(dmId){
-        val id=dmId
-        if(id<0)return@LaunchedEffect
-        val speech=LapkiSpeechDownload.activeModel(app)
-        val p=packs.first{it.speech==speech}
-        while(isActive&&dmId==id){
-            val st=withContext(Dispatchers.IO){LapkiSpeechDownload.progress(app,id)}
-            progress=st.percent()
-            when(st.status()){
-                LapkiSpeechDownload.READY->{
-                    val uri=withContext(Dispatchers.IO){LapkiSpeechDownload.file(app,id)}
-                    if(uri!=null)installArchive(p,uri,LapkiSpeechDownload.reinstall(app)) else msg="Скачанный архив недоступен."
-                    withContext(Dispatchers.IO){LapkiSpeechDownload.clear(app,id)}
-                    dmId=-1;break
-                }
-                LapkiSpeechDownload.FAILED->{withContext(Dispatchers.IO){LapkiSpeechDownload.clear(app,id)};dmId=-1;msg="Загрузка не завершилась. Повтори или выбери файл.";break}
-                else->delay(700)
-            }
+    LaunchedEffect(background.token,background.outcome){
+        if(background.outcome!=null){
+            msg=background.outcome.orEmpty();refresh()
         }
     }
     fun download(p:DictationPack){
         if(operation)return
-        if(p.patch&&!SpeechModelsPolicy.patchDownloadAllowed(state.local,state.bag)){msg="Сначала установи базу RNNT в Лапки или Мешочек.";return}
-        progress=0;msg="";active=p
-        val replace=p.localBytes(app)>0
-        job=scope.launch{
-            val running=currentCoroutineContext()
-            try{
-                if(p.speech!=null)dmId=withContext(Dispatchers.IO){LapkiSpeechDownload.start(app,p.speech,replace)}
-                else{
-                    withContext(Dispatchers.IO){LapkiRnntStore.download(app,p.id,{!running.isActive},{v->scope.launch{progress=v}})}
-                    msg="Модель проверена и установлена.";refresh()
-                }
-            }catch(e:CancellationException){throw e}
-            catch(e:Exception){msg=if(SharedGiga.busy())"Закончи диктовку и повтори установку." else "Загрузка не завершилась. Проверь интернет и свободное место."}
-            finally{active=null}
+        if(p.patch&&!SpeechModelsPolicy.patchDownloadAllowed(state.local,state.bag)){
+            msg="Сначала установите базу RNNT в Лапки или Мешочек.";return
         }
+        if(SharedGiga.busy()){msg="Сначала завершите диктовку.";return}
+        msg=""
+        if(LapkiSpeechDownloadService.start(context,p.id,p.title,p.localBytes(app)>0))promptForProgressNotification()
+        else msg="Не удалось запустить фоновую загрузку."
+    }
+    fun resumeSaved(){
+        val id=LapkiSpeechDownload.active(app)
+        if(id<0||background.active||active!=null)return
+        val model=LapkiSpeechDownload.activeModel(app)
+        val p=packs.firstOrNull{it.speech==model}?:return
+        if(LapkiSpeechDownloadService.start(context,p.id,p.title,LapkiSpeechDownload.reinstall(app),id))
+            promptForProgressNotification()
+        else msg="Не удалось продолжить загрузку."
     }
     fun openBag(){
         val launch=context.packageManager.getLaunchIntentForPackage("ru.nanospora.evabag")
@@ -209,21 +211,21 @@ private fun snapshot(c:Context):ModelsSnapshot {
         rnnt&&baseAvailable&&itMode&&!patchAvailable->"GigaAM v4 RNNT · "+state.route(rnntPack.id,local)+" · IT-патч недоступен"
         currentReady&&current!=null->current.title+" · "+state.route(current.id,local)
         fallback!=null->"Выбранная модель недоступна. Резерв: "+fallback.title+" · "+state.route(fallback.id,local)
-        else->"Рекомендуется GigaAM v4 CTC. Нажми на модель ниже."
+        else->if(wizardMode)"Рекомендуем GigaAM v4 RNNT + IT. Выберите и скачайте ниже." else "Рекомендуется GigaAM v4 CTC. Нажми на модель ниже."
     }
     SettingsCells(2,title="Модели диктовки"){i->
         if(i==0)SettingsInfoRow(title=statusTitle,summary=statusSummary)
         else SettingsLinkRow(title="Хранить модели в: "+if(local)"Лапках" else "Мешочке",
-            summary="Приоритет источника. Резервная модель используется с уведомлением.",enabled=!state.busy&&!operation,onClick={sourcePicker=true})
+            summary="По умолчанию Мешочек, если доступен совместимый поставщик моделей, иначе Лапки. Ручной выбор сохраняется; файлы не переносятся.",enabled=!state.busy&&!operation,onClick={sourcePicker=true})
     }
     @Composable fun chooseRow(p:DictationPack){
         val chosen=if(p.id==rnntPack.id)rnnt else !rnnt&&selected==p.id
         val available=state.available(p.id)
-        val detail=description(p)+if(available)" · "+state.route(p.id,local) else " · не установлена"
+        val detail=description(p)+(if(wizardMode)" · После установки "+sizeMb(p.bytes) else "")+if(available)" · "+state.route(p.id,local) else " · не установлена"
         if(available)ModelChoiceRow(title=p.title,summary=detail,chosen=chosen,enabled=!state.busy&&!operation,onClick={onModel(p)})
-        else SettingsLinkRow(title=p.title,summary=detail,value=if(local)"Скачать · "+sizeMb(p.transfer) else "Скачать в Мешочке",enabled=loaded&&!operation&&!state.busy,onClick={onModel(p)})
+        else SettingsOperationButton(title=p.title,summary=detail,value=if(local)"Скачать · "+sizeMb(p.transfer) else "Скачать в Мешочке",enabled=loaded&&!operation&&!state.busy,onClick={onModel(p)})
     }
-    SettingsCells(1){chooseRow(ctc)}
+    if(!wizardMode)SettingsCells(1){chooseRow(ctc)}
     SettingsCells(3){i->when(i){
         0->chooseRow(rnntPack)
         1->SettingsSwitchRow(title="GigaAM-Dev (IT)",summary=when{
@@ -234,14 +236,15 @@ private fun snapshot(c:Context):ModelsSnapshot {
             enabled=rnnt&&baseAvailable&&patchAvailable&&!state.busy&&!operation,onCheckedChange={on->
                 if(!SharedGiga.busy()){LapkiRnntStore.selectIt(app,on);itMode=on}
             })
-        2->SettingsLinkRow(title=if(patchAvailable)"IT-патч · управлять" else "Скачать IT-патч в Лапки · "+sizeMb(itPatch.transfer),
+        2->SettingsOperationButton(title=if(patchAvailable)"IT-патч · управлять" else if(wizardMode&&!local)"Открыть IT-патч в Мешочке" else "Скачать IT-патч в Лапки · "+sizeMb(itPatch.transfer),
             summary=when{
                 !baseAvailable->"Сначала установи RNNT в Лапках или Мешочке"
                 patchAvailable->state.route(itPatch.id,local)+" · "+sizeMb(itPatch.bytes)
                 rnntPack.id in state.bag->"База уже в Мешочке. Повторно скачивать её не нужно."
                 else->"Использует установленную базу RNNT"
-            },enabled=baseAvailable&&!operation,onClick={if(patchAvailable)picker=itPatch else download(itPatch)})
+            },enabled=baseAvailable&&!operation,onClick={if(patchAvailable)picker=itPatch else if(wizardMode&&!local)openBag() else download(itPatch)})
     }}
+    if(wizardMode)SettingsCells(1){chooseRow(ctc)}
     SettingsCells(1+if(olderOpen)older.size else 0){i->
         if(i==0)SettingsLinkRow(title="Другие модели",value=if(olderOpen)"Свернуть" else "Развернуть",
             summary=older.firstOrNull{!rnnt&&selected==it.id}?.let{"Выбрана "+it.title} ?: "GigaAM v3, с пунктуацией и Whisper Tiny",
@@ -258,21 +261,38 @@ private fun snapshot(c:Context):ModelsSnapshot {
             else->"Лапки: нет"
         }
         val bagStatus=if(p.id in state.bag)"Мешочек: готово" else "Мешочек: нет"
-        SettingsLinkRow(title=if(bytes>0)"Управлять · "+p.title else "Скачать · "+p.title,
+        SettingsOperationButton(title=if(bytes>0)"Управлять · "+p.title else "Скачать · "+p.title,
             summary=localStatus+" · "+bagStatus+if(bytes==0L)" · загрузка "+sizeMb(p.transfer) else "",
             enabled=!operation&&(!p.patch||bytes>0L||baseAvailable),onClick={if(bytes>0)picker=p else download(p)})
     }
     if(manageOpen){
-        SettingsCells(2){i->if(i==0)managementRow(ctc) else SettingsLinkRow(title="Установить CTC из файла",enabled=!operation,onClick={importPack=ctc;runCatching{selectFile.launch(arrayOf("*/*"))}.onFailure{importPack=null;msg="Нет приложения для выбора файла."}})}
+        SettingsCells(2){i->if(i==0)managementRow(ctc) else SettingsOperationButton(title="Установить CTC из файла",enabled=!operation,onClick={importPack=ctc;runCatching{selectFile.launch(arrayOf("*/*"))}.onFailure{importPack=null;msg="Нет приложения для выбора файла."}})}
         SettingsCells(2){i->if(i==0)managementRow(rnntPack) else managementRow(itPatch)}
-        for(p in older)SettingsCells(2){i->if(i==0)managementRow(p) else SettingsLinkRow(title="Установить из файла",enabled=!operation,onClick={importPack=p;runCatching{selectFile.launch(arrayOf("*/*"))}.onFailure{importPack=null;msg="Нет приложения для выбора файла."}})}
-        SettingsCells(1){SettingsLinkRow(title=if(state.installed)"Открыть Мешочек" else "Скачать Мешочек",onClick=::openBag)}
+        for(p in older)SettingsCells(2){i->if(i==0)managementRow(p) else SettingsOperationButton(title="Установить из файла",enabled=!operation,onClick={importPack=p;runCatching{selectFile.launch(arrayOf("*/*"))}.onFailure{importPack=null;msg="Нет приложения для выбора файла."}})}
+        SettingsCells(1){SettingsOperationButton(title=if(state.installed)"Открыть Мешочек" else "Скачать Мешочек",onClick=::openBag)}
     }
-    if(operation)SettingsCells(if(deleting)1 else 2){i->
-        if(i==0)SettingsInfoRow(title=if(deleting)"Удаление локальной модели…" else "Операция с моделью: "+progress+"%",summary=if(deleting)"Модели Мешочка не изменяются." else "Файлы проверяются по SHA-256 перед установкой.")
-        else SettingsLinkRow(title="Отменить",enabled=!cancelling,onClick={
-            cancelling=true;val running=job;val installing=installTask;running?.cancel();installing?.cancel();val id=dmId;dmId=-1
-            scope.launch{try{running?.join();installing?.join();if(id>=0)withContext(Dispatchers.IO){LapkiSpeechDownload.clear(app,id)};msg="Операция остановлена. Состояние моделей обновлено.";refresh()}finally{cancelling=false;active=null}}
+    if(background.active)SettingsCells(2){i->
+        if(i==0)SettingsInfoRow(title=background.title+" · "+background.phase+
+            (background.percent?.let{" "+it+"%"}.orEmpty()),
+            summary=if(Build.VERSION.SDK_INT>=33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+                "Загрузка идёт в фоне. Для отображения в шторке разрешите уведомления Лапок в системных настройках."
+                else "Можно свернуть Лапки или погасить экран. Модель проверяется по SHA-256 перед установкой.")
+        else SettingsOperationButton(title="Отменить",outlined=true,enabled=!background.cancelling,
+            onClick={LapkiSpeechDownloadService.cancel(context,background.token)})
+    }
+    else if(pendingDm>=0 && active==null && !cancelling)SettingsCells(3){i->when(i){
+        0->SettingsInfoRow(title="Сохранённая загрузка модели",summary="После перезапуска приложения системная загрузка могла продолжиться. Нажмите, чтобы возобновить проверку и установку.")
+        1->SettingsOperationButton(title="Продолжить",onClick=::resumeSaved)
+        else->SettingsOperationButton(title="Отменить сохранённую загрузку",outlined=true,onClick={
+            cancelling=true;val id=pendingDm
+            scope.launch{try{withContext(Dispatchers.IO){LapkiSpeechDownload.clear(app,id)};pendingDm=-1;msg="Загрузка отменена.";refresh()}finally{cancelling=false}}
+        })
+    }}
+    else if(active!=null||cancelling)SettingsCells(if(deleting)1 else 2){i->
+        if(i==0)SettingsInfoRow(title=if(deleting)"Удаление локальной модели…" else "Проверка и установка…",summary="Файлы проверяются по SHA-256 перед установкой.")
+        else SettingsOperationButton(title="Отменить",outlined=true,enabled=!cancelling,onClick={
+            cancelling=true;val running=job;val installing=installTask;running?.cancel();installing?.cancel()
+            scope.launch{try{running?.join();installing?.join();msg="Операция отменена. Ранее установленные модели сохранены.";refresh()}finally{cancelling=false;active=null}}
         })
     }
     if(msg.isNotEmpty())SettingsCells(1){SettingsInfoRow(title=msg)}
@@ -282,7 +302,7 @@ private fun snapshot(c:Context):ModelsSnapshot {
         Column{
             SettingsCells(2){i->if(i==0)ModelChoiceRow("Лапках","Локальные модели, без Мешочка",local,true){sourceChange(true)}
                 else ModelChoiceRow("Мешочке",if(state.installed)"Общие модели" else "Мешочек не установлен",!local,true){sourceChange(false)}}
-            SettingsLinkRow(title=if(state.installed)"Открыть Мешочек" else "Скачать Мешочек",onClick={sourcePicker=false;openBag()})
+            SettingsOperationButton(title=if(state.installed)"Открыть Мешочек" else "Скачать Мешочек",onClick={sourcePicker=false;openBag()})
         }
     },confirmButton={TextButton(onClick={sourcePicker=false}){Text("Закрыть")}})
     if(storageDetails)AlertDialog(onDismissRequest={storageDetails=false},title={Text("Локальные модели · "+sizeMb(state.sizes.values.sum()))},text={
@@ -299,10 +319,10 @@ private fun snapshot(c:Context):ModelsSnapshot {
         AlertDialog(onDismissRequest={picker=null},title={Text(p.title)},text={
             Column{
                 SettingsInfoRow(title="Локально: "+sizeMb(bytes),summary="После установки: "+sizeMb(p.bytes))
-                SettingsLinkRow(title=if(bytes>0)"Переустановить" else "Скачать в Лапки",summary=sizeMb(p.transfer),enabled=!operation,onClick={picker=null;download(p)})
-                if(p.speech!=null)SettingsLinkRow(title="Установить из файла",enabled=!operation,onClick={picker=null;importPack=p;runCatching{selectFile.launch(arrayOf("*/*"))}.onFailure{importPack=null;msg="Нет приложения для выбора файла."}})
-                if(bytes>0)SettingsLinkRow(title="Удалить из Лапок",enabled=!operation&&!state.busy,onClick={picker=null;remove=p})
-                if(!local||p.id in state.bag)SettingsLinkRow(title="Открыть Мешочек",onClick={picker=null;openBag()})
+                SettingsOperationButton(title=if(bytes>0)"Переустановить" else "Скачать в Лапки",summary=sizeMb(p.transfer),enabled=!operation,onClick={picker=null;download(p)})
+                if(p.speech!=null)SettingsOperationButton(title="Установить из файла",enabled=!operation,onClick={picker=null;importPack=p;runCatching{selectFile.launch(arrayOf("*/*"))}.onFailure{importPack=null;msg="Нет приложения для выбора файла."}})
+                if(bytes>0)SettingsOperationButton(title="Удалить из Лапок",outlined=true,enabled=!operation&&!state.busy,onClick={picker=null;remove=p})
+                if(!local||p.id in state.bag)SettingsOperationButton(title="Открыть Мешочек",onClick={picker=null;openBag()})
             }
         },confirmButton={TextButton(onClick={picker=null}){Text("Закрыть")}})
     }

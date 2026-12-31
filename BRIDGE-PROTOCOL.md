@@ -1,0 +1,7 @@
+# Local translation extension protocol 1 — LapkiEva 1.1.23
+Only fixed trusted providers: ru.nanospora.evabag / content://ru.nanospora.evabag.provider / ru.nanospora.evabag.permission.TRANSLATE; ru.nanospora.evatranslator / content://ru.nanospora.evatranslator.provider / ru.nanospora.evatranslator.permission.TRANSLATE. Original same certificate SHA256 3a37ea3125032361ce32634241611cc217f7b167369487be575abf166db62d24. Signature permission + exact owner + signer + pin.
+- capabilities: ok:Boolean, protocol:Int=1, ready_ru/en:Boolean, version:String.
+- status: ok:Boolean, protocol:Int=1, ready_ru/en:Boolean, state idle/checking/downloading/paused/stalled/ready/error/cancelling, bytes:Long (-1 unknown), total:Long (nonpositive unknown), wifi_only:Boolean, optional message/error.
+- translate: text/source/target (ru/en) -> ok:Boolean, text/error; optional protocol, inference_ms/service_ms:Long, cold:Boolean. Input <=16000 UTF-16, output <=64000; protected fragments and paragraph validation. No implicit alternate provider.
+- download(wifi_only:Boolean), cancel(), delete(confirmed:true): ok/accepted:Boolean or error. Asynchronous, accepted is not ready. Confirmation, independent status, no forced successful cancellation.
+- Per-provider explicit selection, independent preference. Prior in-flight binder call may finish; stale result not applied. No SDK in Lapki, no user text logs. Official in-app APK installation checks fixed GitHub release, HTTPS redirects, exact identity and digest when provided, user-confirmed Android installation.

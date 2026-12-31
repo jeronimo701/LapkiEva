@@ -63,7 +63,7 @@ internal fun KeyboardSurface.layoutKeys(splitSymbols: Boolean = false) {
     }
     val bottomTop = y + mainRowsHeight
     val symbolHeight = mainRowsHeight / 3
-    val tabletLetters = page == KeyboardPage.LETTERS && KeyboardGeometry.tabletLetterLayout(resources)
+    val tabletLetters = !floatingKeys && page == KeyboardPage.LETTERS && KeyboardGeometry.tabletLetterLayout(resources)
     val utility = if (emojiKey && !emojiSearching) "Эмодзи" else "Язык"
     val swapped = prefs.getBoolean(KeyboardPreferences.SWAP_COMMA_AND_UTILITY, false)
     // Only the literal comma and language key: keep URI/email keys and the emoji utility.

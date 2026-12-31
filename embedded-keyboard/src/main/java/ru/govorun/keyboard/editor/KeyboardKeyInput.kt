@@ -289,7 +289,10 @@ private fun KeyboardService.correctTypedWord(value: String, ic: InputConnection,
         }
     }
     val autoCorrect = typedCorrectionEnabled()
-    if (!autoCorrect && !accidentalShiftEnabled()) return null
+    val spaceCompletion = delimiter == " " && !queryOrAddress && !privateMode && !password && !surface.compact &&
+        wordEdit.replacement == null && KeyboardTextContext.allowsTypedCorrection(editor.inputType) &&
+        Appearance.prefs(this).getBoolean(KEY_SPACE_COMPLETION, false)
+    if (!autoCorrect && !spaceCompletion && !accidentalShiftEnabled()) return null
     val personalize = learningAllowed()
     val profanity = Appearance.prefs(this).getBoolean(KeyboardPreferences.PROFANITY, true)
     return backspace.correct(ic, delimiter, correctionLengths(language), beforeEdit, rangeAllowed = { text, start, end ->
@@ -298,7 +301,9 @@ private fun KeyboardService.correctTypedWord(value: String, ic: InputConnection,
         val normalized = normalizeAccidentalShift(input, ic, beforeEdit)
         val ranked = if (!autoCorrect || systemWords(language).protects(input.word)) null
             else typedSuggestions.commitBoundary(language, normalized, personalize, profanity, space = value == "Пробел")
-        val replacement = ranked ?: normalized.word.takeIf { it != input.word }
+        val completion = if (ranked == null && spaceCompletion && !systemWords(language).protects(input.word) && normalized.word == input.word)
+            typedSuggestions.completeBoundary(language, input.word, personalize, profanity) else null
+        val replacement = ranked ?: completion ?: normalized.word.takeIf { it != input.word }
         replacement?.takeUnless { personalize && KeyboardLearning.ignored(this, it) }
     }
 }

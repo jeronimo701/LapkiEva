@@ -1,0 +1,7 @@
+# Google ML Kit — личная сборка TEST5
+
+- Dependency: `com.google.mlkit:translate:17.0.3`, obtained from official Google Maven. Existing Qwen remains default; English is packaged by SDK; Russian package only downloads on explicit request in Models and dictation → Translator (Wi-Fi required by default).
+- No automatic cloud translation or Qwen fallback. Google ML Kit translation is on-device; the Google SDK may collect and send diagnostic/usage data and requires internet for model downloads. See https://developers.google.com/ml-kit/android-data-disclosure and https://developers.google.com/ml-kit/language/translation/android.
+- Official Google Translate attribution shown beside translation in confirmation preview. Original official attribution PNG: sha256 `44aab849963bc32493c1b2ff4ed9d47aea8d16cdfa12d3aaebef22feb2ba2ca9`. See https://developers.google.com/ml-kit/language/translation/translation-terms and https://cloud.google.com/translate/attribution.
+- Machine translation can be inaccurate; verify consequential text and technical terms. Existing protected-content rules remain.
+- Personal test only: before publishing, audit GPL-3.0-only obligations, proprietary SDK distribution compatibility/terms, attribution and actual permissions/diagnostics. No public release authorized.

@@ -14,6 +14,7 @@ import ru.govorun.keyboard.PersonalDictionary
 import ru.govorun.keyboard.ui.MAX_KEYBOARD_SUGGESTIONS
 
 internal const val KEY_AUTO_CORRECT = "keyboard_auto_correct"
+internal const val KEY_SPACE_COMPLETION = "keyboard_space_completion"
 
 /** One queued latest request; stale spelling scans stop instead of delaying the next key. */
 internal class TypedSuggestionWorker(
@@ -106,6 +107,18 @@ internal class TypedSuggestionWorker(
         return autoCorrect(language, evidence, personalize, profanity, foreground = true, primaryOnly = true)
     }
 
+    fun completeBoundary(language: String, original: String, personalize: Boolean, profanity: Boolean): String? {
+        val data = correctionData.ready(language) ?: return null
+        val lexicon = data.lexicon ?: return null
+        if (!profanityFilter.visible(original, profanity) || data.vocabulary.words.contains(original) ||
+            language == "ru" && data.ranker?.unlistedSpelling(TypedLexicon.key(original), verifyFragments = true, protectPlaces = true) != true) return null
+        if (original.length !in 3..20) return null
+        val candidate = TypedSafeRepair.completion(original, lexicon.complete(original, 5).mapNotNull { word ->
+            lexicon.id(word)?.let { word to lexicon.frequency(it) }
+        }, lexicon.contextId(original) != null) ?: return null
+        return permittedSpelling(data, language, original, candidate, personalize, profanity, false)
+    }
+
     fun preferredBoundaryKey(language: String, prefix: String, letter: Char) =
         correctionData.ready(language)?.wordEnd?.preferredKey(prefix, letter)
 
@@ -148,7 +161,13 @@ internal class TypedSuggestionWorker(
             lexicon.automaticCorrection(original, weighted = russian, touchNeighbors = neighbors,
                 quickTranspositions = foreground && !russian, expired = cancelled)
                 ?: lexicon.tapCorrection(original, input.taps, cancelled)
-        }) ?: return if (full != null && !cancelled()) initialCorrection(data, language, input, personalize, profanity) else null
+        }) ?: run {
+            if (full != null && !cancelled()) initialCorrection(data, language, input, personalize, profanity)?.let { return it }
+            val lexicon = data.lexicon ?: return null
+            if (!russian || full == null || data.ranker?.unlistedSpelling(TypedLexicon.key(original), verifyFragments = true, protectPlaces = true) != true) return null
+            val repair = TypedSafeRepair.choose(original, neighbors, { candidate -> lexicon.id(candidate)?.let(lexicon::frequency) ?: 0 }, cancelled) ?: return null
+            return permittedSpelling(data, language, original, repair, personalize, profanity, false)
+        }
         val replacement = if (russian && proposed.any(Char::isWhitespace)) {
             data.ranker?.resolveProposedSplit(original, proposed, input.taps, cancelled) ?: return null
         } else proposed
